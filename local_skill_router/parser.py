@@ -75,10 +75,11 @@ def detect_vendor_prefixes(
     configured_prefixes: tuple[str, ...] = (),
     min_cluster: int = 5,
 ) -> tuple[str, ...]:
-    """Combine explicit vendor prefixes with auto-detected multi-skill prefix suites."""
-    prefixes: list[str] = [p.lower() for p in configured_prefixes if p]
-    seen = {p.rstrip("-") for p in prefixes}
+    """Use explicit vendor prefixes when configured; otherwise auto-detect multi-skill prefix suites."""
+    if configured_prefixes:
+        return tuple(p.lower() for p in configured_prefixes if p)
 
+    prefixes: list[str] = []
     if min_cluster > 1:
         counts: Counter[str] = Counter()
         for slug in slugs:
@@ -88,9 +89,8 @@ def detect_vendor_prefixes(
                 if len(head) >= 3:
                     counts[head] += 1
         for head, cnt in counts.most_common():
-            if cnt >= min_cluster and head not in seen:
+            if cnt >= min_cluster:
                 prefixes.append(f"{head}-")
-                seen.add(head)
     return tuple(prefixes)
 
 

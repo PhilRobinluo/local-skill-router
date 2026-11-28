@@ -46,10 +46,13 @@ class PersistentJsonClient:
                 if resp.status >= 400:
                     raise RuntimeError(f"HTTP {resp.status}: {raw[:160]}")
                 return json.loads(raw)
-            except Exception:
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
                 self._close()
                 if attempt == 1:
                     raise
+            except Exception:
+                self._close()
+                raise
         raise RuntimeError("unreachable")
 
     def post(self, path: str, payload: dict[str, Any], timeout: float = 8.0) -> dict[str, Any]:
@@ -67,8 +70,11 @@ class PersistentJsonClient:
                 if resp.status >= 400:
                     raise RuntimeError(f"HTTP {resp.status}: {raw[:160]}")
                 return json.loads(raw)
-            except Exception:
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
                 self._close()
                 if attempt == 1:
                     raise
+            except Exception:
+                self._close()
+                raise
         raise RuntimeError("unreachable")

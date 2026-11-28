@@ -43,6 +43,7 @@ class RouterConfig:
     # Local model endpoints (loopback by default, all optional with 3-state FMEA fallback)
     ollama_url: str = "http://127.0.0.1:11434"
     embed_model: str = "bge-m3:latest"
+    ollama_keep_alive: str = "24h"
     llm_url: str = "http://127.0.0.1:1234/v1"
     llm_model: str = ""
     use_ollama: bool = True
@@ -95,6 +96,7 @@ class RouterConfig:
             data_dir=data_dir,
             ollama_url=os.environ.get("SKILL_ROUTER_OLLAMA_URL", "http://127.0.0.1:11434"),
             embed_model=os.environ.get("SKILL_ROUTER_EMBED_MODEL", "bge-m3:latest"),
+            ollama_keep_alive=os.environ.get("SKILL_ROUTER_OLLAMA_KEEP_ALIVE", "24h"),
             llm_url=os.environ.get("SKILL_ROUTER_LLM_URL", "http://127.0.0.1:1234/v1"),
             llm_model=os.environ.get("SKILL_ROUTER_LLM_MODEL", "").strip(),
             use_ollama=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_OLLAMA"), default=False),

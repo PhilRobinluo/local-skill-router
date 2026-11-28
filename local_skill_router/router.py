@@ -115,7 +115,12 @@ class SkillRouter:
             return []
         data = self.ollama_http.post(
             "/api/embed",
-            {"model": self.config.embed_model, "input": texts, "truncate": True},
+            {
+                "model": self.config.embed_model,
+                "input": texts,
+                "truncate": True,
+                "keep_alive": self.config.ollama_keep_alive,
+            },
             timeout=timeout,
         )
         embs = data.get("embeddings")
@@ -344,10 +349,15 @@ class SkillRouter:
             return self.meta_matrix is not None
         return any(v is not None for v in self.meta_arrays)
 
-    def _dense_search(self, query: str, top_k: int = 60, timeout: float = 1.5) -> list[tuple[int, float]]:
+    def _dense_search(self, query: str, top_k: int = 60, timeout: float = 3.0) -> list[tuple[int, float]]:
         data = self.ollama_http.post(
             "/api/embed",
-            {"model": self.config.embed_model, "input": [query], "truncate": True},
+            {
+                "model": self.config.embed_model,
+                "input": [query],
+                "truncate": True,
+                "keep_alive": self.config.ollama_keep_alive,
+            },
             timeout=timeout,
         )
         raw_vec = data["embeddings"][0]
@@ -391,7 +401,7 @@ class SkillRouter:
         bm25_hits: list[tuple[int, float]],
         top_k: int = 10,
         use_dense: bool = True,
-        dense_timeout: float = 1.5,
+        dense_timeout: float = 3.0,
     ) -> dict[str, Any]:
         dense_hits: list[tuple[int, float]] = []
         degraded_dense = False
@@ -572,7 +582,7 @@ class SkillRouter:
         query: str,
         top_k: int = 3,
         mode: str = "auto",
-        dense_timeout: float = 1.5,
+        dense_timeout: float = 3.0,
         llm_timeout: float = 8.0,
         log_trace: bool = True,
     ) -> dict[str, Any]:
