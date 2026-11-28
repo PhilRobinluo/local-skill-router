@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-skill-router"
+version = "0.1.0"
+description = "Zero-dependency 4-stage local Skill Router MCP server (Bilingual BM25 + Ollama bge-m3 + System-1 strict-enum arbiter) for scaling AI Agent skills to 500+ without context bloat."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+fast = ["numpy>=1.24"]
+
+[project.scripts]
+local-skill-router = "local_skill_router.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["local_skill_router*"]

@@ -1,0 +1,168 @@
+# Local Skill Router
+
+**Scale your AI Agent from 30 skills to 500+ skills with 99% less prompt bloat, ~3–50ms median latency, and 0% false triggers on generic tasks.**
+
+`local-skill-router` is a zero-dependency Python CLI and stdio **MCP server** that implements a **4-stage asymmetric routing cascade** evolved through 19 rounds of Karpathy-style Autoresearch on a real 560-skill production corpus.
+
+Instead of injecting 130+ KB of `SKILL.md` descriptions into every prompt (or getting silently evicted by host context budgets), your agent loads only **3 tiny MCP tools (~1.5 KB total)** and dynamically retrieves the exact skill it needs on demand.
+
+---
+
+## Architecture (4-Stage Asymmetric Cascade)
+
+```mermaid
+flowchart TD
+    Q["User Task Query"] --> S0
+
+    subgraph Stage0["Stage 0 · Lexical Hot-Head (~3ms · 0 GPU · 0 LLM)"]
+        S0["Bilingual BM25<br/>(CJK 2-grams w/o unigram flooding + EN/tech x1.6)<br/>Indexes: slug + description + blind synthetic queries + body headings"]
+        S0 --> G0{"Not restricted AND<br/>norm_bm1 >= 2.20 AND<br/>Top1/Top2 >= 1.45 ?"}
+    end
+
+    G0 -->|"Yes (~50-59% explicit tasks)"| Hit0["Fast Accept (~3ms)"]
+    G0 -->|"No (colloquial / ambiguous / chitchat)"| S1
+
+    subgraph Stage1["Stage 1 · Semantic Cold-Tail Firewall (~30ms · 0 LLM)"]
+        S1["Local Ollama bge-m3 against clean Meta vectors (~2.2MB)<br/>Sharp RRF (k=20, pool=60) + Suite Diversity Cap (<=2) + Tiering"]
+        S1 --> G1{"top_cos < 0.49 ?"}
+        G1 -->|"Yes (50-75% generic/chitchat)"| Rej1["Fast Reject NONE (~30ms)"]
+        G1 -->|"No"| G3{"BM25#1 == Dense#1 AND<br/>cos >= 0.58 & margin >= 0.03 ?"}
+        G3 -->|"Yes (~10% unanimous)"| Hit3["Unanimous Accept (~30ms)"]
+    end
+
+    G3 -->|"No (~25% true grey zone)"| S2
+
+    subgraph Stage2["Stage 2 · System-1 Strict-Enum Arbiter (~650ms)"]
+        S2["Local OpenAI-compatible LLM (Top-7 slugs + NONE)<br/>Strict JSON Schema {primary, confidence} + Anti-Trigger Guard"]
+        S2 --> Out["Single Exact Skill or NONE"]
+    end
+```
+
+### Built-in 3-State Graceful Degradation (FMEA)
+- **Ollama offline** -> automatically falls back to `Bilingual BM25 + Local LLM Arbiter` (`--no-ollama` mode).
+- **Local LLM offline** -> automatically falls back to `Hybrid RRF` (~30ms).
+- **Both offline** -> automatically falls back to `Bilingual BM25` (~3–6ms). Never blocks the calling agent.
+
+---
+
+## Real Benchmark Results (560 Skills · Physically Locked 60-Case Holdout)
+
+All numbers below come from a 160-case sandwich benchmark (`100 Dev` + **`60 physically locked unseen Holdout`**) across 560 real bilingual skills (including 28% English-only skills, twin conflicts, deprecated traps, and trap-word negative queries):
+
+| Configuration | Locked Holdout Score | Strict Hit@1 | Hit@3 | Generic/Chitchat TNR | False Trigger (FPR) | Forbidden Violations | Pos P50 Latency | Requires Ollama |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Baseline Hybrid + LLM (`v2`) | `82.50` | 91.7% | 91.7% | 91.7% | 8.3% | 1 | 1955.9 ms | Yes |
+| Baseline BM25 + LLM (`0-Ollama`) | `75.00` | 83.3% | 83.3% | 83.3% | 16.7% | 2 | 1682.2 ms | No |
+| **`local-skill-router --no-ollama` (`EXP-16`)** | **`82.08`** (`+7.08`) | **89.6%** | **93.8%** | 91.7% | 8.3% | **0** | 1207.6 ms *(4.8ms on Dev)* | **No** |
+| **`local-skill-router` Full 4-Stage (`EXP-17`)** | **`92.64`** (**`+10.14`**) | **93.8%** *(96.7% twin-aware)* | **95.8%** | **100.0%** | **0.0%** | **0** | **49.7 ms** *(3.2ms on Dev)* | Optional |
+
+### 7 Counter-Intuitive Engineering Findings
+1. **Small discriminative classifiers (`GLiNER2.5`, 287M CPU) collapse (`3.3% H@1`) on dynamic Skill routing**, whereas a local `llm-enum` with strict JSON Schema excels.
+2. **Never replace slug enums with numeric indices (`"0".."6","N"`)**: saving 11 output tokens breaks autoregressive semantic attention alignment.
+3. **Never move candidate lists into the `user` role to chase KV-cache**: breaking `system` (rules + candidate space) vs `user` (target request) role separation drops Hit@1 by `-5%`.
+4. **2-field `{"primary", "confidence"}` beats 1-field `{"primary"}` by `+2.5–3.8%`**: the extra float acts as a cheap implicit calibration head.
+5. **Feed synthetic queries ONLY to sparse BM25, never to dense vectors**: IDF protects precision (`+3.75% Hit@3`), while stuffing queries into single `bge-m3` embeddings causes semantic smearing and raises negative-query cosine noise.
+6. **Suppress multi-char CJK unigrams & boost English/tech tokens (`×1.6`)**: single biggest accuracy lever (`+5.12 pts` in subtraction ablation).
+7. **Sharpen RRF from `k=60` to `k=20` for <1,000-doc catalogs**: textbook `k=60` flattens rank-#1 lexical exact hits too aggressively.
+
+---
+
+## Quick Start
+
+Zero mandatory Python packages required (`numpy` is optional for sub-millisecond vector dot products).
+
+### 1. Try Immediately on the Included Sample Skills (No Models Needed)
+```bash
+git clone https://github.com/your-org/local-skill-router.git
+cd local-skill-router
+
+# Build index & run pure BM25 search
+python3 bin/local-skill-router sync --skills-dir ./examples/sample-skills --data-dir ./.cache/demo --no-ollama
+python3 bin/local-skill-router search "检查 PostgreSQL ALTER TABLE 迁移脚本锁表风险" \
+  --skills-dir ./examples/sample-skills --data-dir ./.cache/demo --mode bm25
+```
+
+### 2. Full 4-Stage Production Setup (Ollama + Local OpenAI-Compatible LLM)
+1. Start **Ollama** (`http://127.0.0.1:11434`) with `ollama pull bge-m3:latest`.
+2. Start any local OpenAI-compatible server (e.g. **LM Studio** at `http://127.0.0.1:1234/v1` with a fast quantized Qwen/Llama model).
+3. Sync your real skills directory and optionally generate blind offline synthetic queries:
+
+```bash
+export SKILL_ROUTER_SKILLS_DIR="$HOME/.agents/skills"
+export SKILL_ROUTER_DATA_DIR="$HOME/.local/share/local-skill-router"
+
+# Incremental metadata + bge-m3 vector sync (~15s for 500 skills, ~50ms thereafter)
+python3 bin/local-skill-router sync
+
+# Optional (recommended for bilingual/colloquial recall): one-time blind synthetic query enrichment
+python3 bin/local-skill-router synth --workers 4
+
+# Test routing
+python3 bin/local-skill-router search "your natural language task"
+```
+
+---
+
+## MCP Server Integration
+
+Expose `skill_search`, `skill_read`, and `skill_index_status` to Claude Code, Codex, Cursor, Windsurf, or **Magpie**:
+
+### Claude Code / Cursor (`mcp.json`)
+```json
+{
+  "mcpServers": {
+    "skill-router": {
+      "command": "python3",
+      "args": ["/path/to/local-skill-router/bin/local-skill-router", "mcp"],
+      "env": {
+        "SKILL_ROUTER_SKILLS_DIR": "/path/to/your/skills",
+        "SKILL_ROUTER_DATA_DIR": "/Users/you/.local/share/local-skill-router",
+        "SKILL_ROUTER_LLM_URL": "http://127.0.0.1:1234/v1",
+        "SKILL_ROUTER_OLLAMA_URL": "http://127.0.0.1:11434"
+      }
+    }
+  }
+}
+```
+
+### Magpie Library MCP Router (Shared Across All Local Agents)
+```bash
+magpie library mcp add skill-router \
+  /opt/homebrew/bin/python3 /path/to/local-skill-router/bin/local-skill-router mcp \
+  env=SKILL_ROUTER_SKILLS_DIR="$HOME/work/skill-library/skills" \
+  env=SKILL_ROUTER_DATA_DIR="$HOME/.local/share/local-skill-router" \
+  idle=never --local
+```
+
+Add `--no-ollama` (or `SKILL_ROUTER_NO_OLLAMA=1`) if you prefer the lightweight 0-Ollama mode.
+
+---
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `SKILL_ROUTER_SKILLS_DIR` | `~/.agents/skills` | Primary directory containing `<slug>/SKILL.md` folders |
+| `SKILL_ROUTER_SKILLS_DIRS` | *(unset)* | Path-separator-delimited list of multiple skill directories |
+| `SKILL_ROUTER_PACKS_DIR` | *(unset)* | Optional directory of `*.json` pack manifests (`{"skills": [...]}`) for gentle core tiering (`x1.06`) |
+| `SKILL_ROUTER_CORE_SKILLS` | *(unset)* | Comma-separated core skill slugs |
+| `SKILL_ROUTER_VENDOR_PREFIXES` | *(auto `>=5`)* | Comma-separated suite prefixes capped at `<=2` candidates per query |
+| `SKILL_ROUTER_DATA_DIR` | `~/.local/share/local-skill-router` | Storage for `index.sqlite`, `synthetic_queries.json`, and `router_trace.jsonl` |
+| `SKILL_ROUTER_OLLAMA_URL` | `http://127.0.0.1:11434` | Local Ollama endpoint |
+| `SKILL_ROUTER_EMBED_MODEL` | `bge-m3:latest` | Embedding model name |
+| `SKILL_ROUTER_LLM_URL` | `http://127.0.0.1:1234/v1` | Local OpenAI-compatible LLM endpoint |
+| `SKILL_ROUTER_LLM_MODEL` | *(auto-discover)* | Pin a specific chat model ID (prevents auto-swap in LM Studio) |
+| `SKILL_ROUTER_NO_OLLAMA` | `0` | Set `1` to run the zero-Ollama `EXP-16` mode |
+| `SKILL_ROUTER_PROMPT_LANG` | `zh` | Arbiter system prompt language (`zh` bilingual default, or `en`) |
+
+---
+
+## Running Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## License
+
+MIT

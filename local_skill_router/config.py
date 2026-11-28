@@ -1,0 +1,108 @@
+"""Configuration loading from environment variables and CLI overrides."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _parse_bool(val: str | None, default: bool = False) -> bool:
+    if val is None or val == "":
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_csv(val: str | None) -> tuple[str, ...]:
+    if not val:
+        return ()
+    return tuple(item.strip() for item in val.split(",") if item.strip())
+
+
+def _parse_paths(single_val: str | None, multi_val: str | None) -> tuple[Path, ...]:
+    raw_items: list[str] = []
+    if multi_val:
+        raw_items.extend(x.strip() for x in multi_val.split(os.pathsep) if x.strip())
+    elif single_val:
+        raw_items.append(single_val.strip())
+    if not raw_items:
+        default_dir = Path.home() / ".agents" / "skills"
+        raw_items = [str(default_dir)]
+    return tuple(Path(os.path.expandvars(p)).expanduser().resolve() for p in raw_items)
+
+
+@dataclass
+class RouterConfig:
+    """Runtime settings for Local Skill Router (zero hardcoded personal paths)."""
+
+    skills_dirs: tuple[Path, ...] = field(default_factory=lambda: (Path.home() / ".agents" / "skills",))
+    packs_dir: Path | None = None
+    core_skills: tuple[str, ...] = ()
+    data_dir: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "local-skill-router")
+
+    # Local model endpoints (loopback by default, all optional with 3-state FMEA fallback)
+    ollama_url: str = "http://127.0.0.1:11434"
+    embed_model: str = "bge-m3:latest"
+    llm_url: str = "http://127.0.0.1:1234/v1"
+    llm_model: str = ""
+    use_ollama: bool = True
+    use_llm: bool = True
+
+    # Diversity & tiering
+    vendor_prefixes: tuple[str, ...] = ()
+    auto_vendor_min_count: int = 5
+    max_per_vendor: int = 2
+
+    # Arbiter prompt language ("zh" bilingual default verified by Autoresearch; "en" also supported)
+    prompt_lang: str = "zh"
+
+    # Logging & freshness
+    enable_trace: bool = True
+    auto_refresh_sec: float = 30.0
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "index.sqlite"
+
+    @property
+    def synth_path(self) -> Path:
+        return self.data_dir / "synthetic_queries.json"
+
+    @property
+    def trace_path(self) -> Path:
+        return self.data_dir / "router_trace.jsonl"
+
+    @classmethod
+    def from_env(cls) -> "RouterConfig":
+        skills_dirs = _parse_paths(
+            os.environ.get("SKILL_ROUTER_SKILLS_DIR"),
+            os.environ.get("SKILL_ROUTER_SKILLS_DIRS"),
+        )
+        packs_raw = os.environ.get("SKILL_ROUTER_PACKS_DIR", "").strip()
+        packs_dir = Path(os.path.expandvars(packs_raw)).expanduser().resolve() if packs_raw else None
+
+        data_raw = os.environ.get("SKILL_ROUTER_DATA_DIR", "").strip()
+        data_dir = (
+            Path(os.path.expandvars(data_raw)).expanduser().resolve()
+            if data_raw
+            else (Path.home() / ".local" / "share" / "local-skill-router")
+        )
+
+        return cls(
+            skills_dirs=skills_dirs,
+            packs_dir=packs_dir,
+            core_skills=_parse_csv(os.environ.get("SKILL_ROUTER_CORE_SKILLS")),
+            data_dir=data_dir,
+            ollama_url=os.environ.get("SKILL_ROUTER_OLLAMA_URL", "http://127.0.0.1:11434"),
+            embed_model=os.environ.get("SKILL_ROUTER_EMBED_MODEL", "bge-m3:latest"),
+            llm_url=os.environ.get("SKILL_ROUTER_LLM_URL", "http://127.0.0.1:1234/v1"),
+            llm_model=os.environ.get("SKILL_ROUTER_LLM_MODEL", "").strip(),
+            use_ollama=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_OLLAMA"), default=False),
+            use_llm=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_LLM"), default=False),
+            vendor_prefixes=_parse_csv(os.environ.get("SKILL_ROUTER_VENDOR_PREFIXES")),
+            auto_vendor_min_count=int(os.environ.get("SKILL_ROUTER_AUTO_VENDOR_MIN", "5")),
+            max_per_vendor=int(os.environ.get("SKILL_ROUTER_MAX_PER_VENDOR", "2")),
+            prompt_lang=os.environ.get("SKILL_ROUTER_PROMPT_LANG", "zh").strip().lower() or "zh",
+            enable_trace=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_TRACE"), default=False),
+            auto_refresh_sec=float(os.environ.get("SKILL_ROUTER_AUTO_REFRESH_SEC", "30")),
+        )

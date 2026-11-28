@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Runtime caches & logs
+.cache/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.jsonl
+.DS_Store
