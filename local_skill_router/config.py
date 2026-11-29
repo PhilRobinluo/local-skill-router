@@ -31,11 +31,41 @@ def _parse_paths(single_val: str | None, multi_val: str | None) -> tuple[Path, .
     return tuple(Path(os.path.expandvars(p)).expanduser().resolve() for p in raw_items)
 
 
+def _parse_optional_paths(single_val: str | None, multi_val: str | None) -> tuple[Path, ...]:
+    raw_items: list[str] = []
+    if multi_val:
+        raw_items.extend(x.strip() for x in multi_val.split(os.pathsep) if x.strip())
+    elif single_val:
+        raw_items.append(single_val.strip())
+    return tuple(Path(os.path.expandvars(p)).expanduser().resolve() for p in raw_items)
+
+
+def _auto_detect_sibling_workflows(skills_dirs: tuple[Path, ...]) -> tuple[Path, ...]:
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for sdir in skills_dirs:
+        cand = (sdir.parent / "workflows").resolve()
+        if cand in seen or not cand.is_dir():
+            continue
+        try:
+            has_wf = any(
+                child.is_dir() and (child / "workflow.json").is_file()
+                for child in cand.iterdir()
+            )
+        except OSError:
+            has_wf = False
+        if has_wf:
+            found.append(cand)
+            seen.add(cand)
+    return tuple(found)
+
+
 @dataclass
 class RouterConfig:
     """Runtime settings for Local Skill Router (zero hardcoded personal paths)."""
 
     skills_dirs: tuple[Path, ...] = field(default_factory=lambda: (Path.home() / ".agents" / "skills",))
+    workflows_dirs: tuple[Path, ...] = ()
     packs_dir: Path | None = None
     core_skills: tuple[str, ...] = ()
     data_dir: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "local-skill-router")
@@ -79,6 +109,12 @@ class RouterConfig:
             os.environ.get("SKILL_ROUTER_SKILLS_DIR"),
             os.environ.get("SKILL_ROUTER_SKILLS_DIRS"),
         )
+        workflows_dirs = _parse_optional_paths(
+            os.environ.get("SKILL_ROUTER_WORKFLOWS_DIR"),
+            os.environ.get("SKILL_ROUTER_WORKFLOWS_DIRS"),
+        )
+        if not workflows_dirs and not _parse_bool(os.environ.get("SKILL_ROUTER_NO_AUTO_WORKFLOWS"), default=False):
+            workflows_dirs = _auto_detect_sibling_workflows(skills_dirs)
         packs_raw = os.environ.get("SKILL_ROUTER_PACKS_DIR", "").strip()
         packs_dir = Path(os.path.expandvars(packs_raw)).expanduser().resolve() if packs_raw else None
 
@@ -91,6 +127,7 @@ class RouterConfig:
 
         return cls(
             skills_dirs=skills_dirs,
+            workflows_dirs=workflows_dirs,
             packs_dir=packs_dir,
             core_skills=_parse_csv(os.environ.get("SKILL_ROUTER_CORE_SKILLS")),
             data_dir=data_dir,

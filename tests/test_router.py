@@ -127,8 +127,8 @@ class TestRouterAndFMEA(unittest.TestCase):
         )
         self.assertIsNone(sug_forb)
 
-        # High semantic near-miss (>=0.595) skips restricted #1 and suggests #2; below 0.595 stays silent
-        sug_sem = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.61, deg_dense=False)
+        # High semantic near-miss (>=0.55) skips restricted #1 and suggests #2; below 0.55 stays silent
+        sug_sem = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.56, deg_dense=False)
         self.assertIsNotNone(sug_sem)
         self.assertEqual(sug_sem["slug"], "sql-query-tuner")
         self.assertEqual(sug_sem["path"], "/tmp/sql-query-tuner/SKILL.md")
@@ -136,6 +136,54 @@ class TestRouterAndFMEA(unittest.TestCase):
 
         sug_cold = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.54, deg_dense=False)
         self.assertIsNone(sug_cold)
+
+    def test_workflows_dir_discovery_search_and_read(self) -> None:
+        with tempfile.TemporaryDirectory() as wf_tmp:
+            wf_root = Path(wf_tmp) / "workflows"
+            wf_dir = wf_root / "release-redteam-audit"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "workflow.json").write_text(
+                json.dumps(
+                    {
+                        "name": "release-redteam-audit",
+                        "title": "发版前四路红队并行审核工作流",
+                        "entry": "workflow.py",
+                        "runtime": "agy-run-workflow",
+                        "mode": "read-only-parallel",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (wf_dir / "workflow.py").write_text(
+                '"""AGY Dynamic Workflow: 发版前四路并行红队审核与上线门槛裁决。"""\n'
+                'phase("1. Preflight Baseline")\n'
+                'phase("2. Parallel Redteam Experts")\n',
+                encoding="utf-8",
+            )
+            cfg = RouterConfig(
+                skills_dirs=(SAMPLE_SKILLS,),
+                workflows_dirs=(wf_root,),
+                data_dir=Path(wf_tmp) / "data",
+                use_ollama=False,
+                use_llm=False,
+                enable_trace=False,
+            )
+            rt = SkillRouter(cfg)
+            sync = rt.sync_index(with_embeddings=False)
+            self.assertEqual(sync["total_skills"], 6)
+            self.assertEqual(sync["workflows_count"], 1)
+            st = rt.status()
+            self.assertEqual(st["tier_breakdown"]["workflow"], 1)
+
+            res = rt.route("帮我做一轮发版前四路红队并行审核", top_k=3, mode="bm25")
+            self.assertEqual(res["primary"], "release-redteam-audit")
+            self.assertEqual(res["results"][0]["tier"], "workflow")
+
+            doc = rt.read_skill("release-redteam-audit")
+            self.assertEqual(doc["tier"], "workflow")
+            self.assertTrue(doc["path"].endswith("workflow.py"))
+            self.assertIn("Parallel Redteam Experts", doc["content"])
 
     def test_route_plan_multi_step_combo_and_mcp_steps(self) -> None:
         plan = self.router.route_plan(

@@ -13,11 +13,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "skill_search",
         "description": (
-            "Search all local SKILL.md workflows via a 4-stage local cascade (3ms bilingual BM25 -> "
+            "Search all local SKILL.md skills & workflows via a 4-stage local cascade (3ms bilingual BM25 -> "
             "Ollama bge-m3 semantic gate -> local System-1 strict-enum arbiter). "
             "Plan-then-Route: think first about HOW to solve the problem, then search by target capability/method "
             "(not raw surface nouns). Pass 'query' for 1-step tasks, or 'steps' (2-5 decomposed solution steps) "
-            "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested' (with exact SKILL.md 'path')."
+            "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested' (with exact file 'path')."
         ),
         "annotations": {
             "readOnlyHint": True,

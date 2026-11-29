@@ -21,9 +21,12 @@ from .parser import (
     classify_tier,
     detect_vendor_prefixes,
     discover_skill_files,
+    discover_workflow_files,
     load_core_slugs,
     parse_skill_md,
+    parse_workflow_json,
     vendor_group,
+    workflow_mtime,
 )
 from .tokenizer import is_mostly_english, tokenize_weighted
 
@@ -98,7 +101,7 @@ class SkillRouter:
 
     def _dir_signature(self) -> tuple[float, ...]:
         sig: list[float] = []
-        for d in self.config.skills_dirs:
+        for d in (*self.config.skills_dirs, *self.config.workflows_dirs):
             try:
                 sig.append(d.stat().st_mtime)
             except OSError:
@@ -136,17 +139,23 @@ class SkillRouter:
         batch_size: int = 24,
         embed_timeout: float = 20.0,
     ) -> dict[str, Any]:
-        """Incrementally sync `<skills_dir>/*/SKILL.md` into SQLite and reload memory structures."""
+        """Incrementally sync `<skills_dir>/*/SKILL.md` and `<workflows_dir>/*/workflow.json` into SQLite."""
         t0 = time.perf_counter()
         want_embed = self.config.use_ollama if with_embeddings is None else with_embeddings
         core_slugs = load_core_slugs(self.config.packs_dir, self.config.core_skills)
-        disk_files = discover_skill_files(self.config.skills_dirs)
+        skill_files = discover_skill_files(self.config.skills_dirs)
+        workflow_files = discover_workflow_files(self.config.workflows_dirs)
         vendor_prefixes = detect_vendor_prefixes(
-            list(disk_files.keys()),
+            list(skill_files.keys()),
             configured_prefixes=self.config.vendor_prefixes,
             min_cluster=self.config.auto_vendor_min_count,
         )
         self.active_vendor_prefixes = vendor_prefixes
+
+        disk_entries: dict[str, tuple[str, Path]] = {slug: ("skill", p) for slug, p in skill_files.items()}
+        for slug, p in workflow_files.items():
+            if slug not in disk_entries:
+                disk_entries[slug] = ("workflow", p)
 
         parsed_count = 0
         removed_count = 0
@@ -159,22 +168,22 @@ class SkillRouter:
                 for row in conn.execute("SELECT slug, mtime, sha256, meta_vec, tier FROM skills")
             }
 
-            removed = [s for s in existing if s not in disk_files]
+            removed = [s for s in existing if s not in disk_entries]
             if removed:
                 conn.executemany("DELETE FROM skills WHERE slug = ?", [(s,) for s in removed])
                 removed_count = len(removed)
 
             to_upsert: list[SkillRecord] = []
             tier_updates: list[tuple[str, str]] = []
-            for slug, fpath in disk_files.items():
-                st = fpath.stat()
+            for slug, (kind, fpath) in disk_entries.items():
+                cur_mtime = workflow_mtime(fpath) if kind == "workflow" else fpath.stat().st_mtime
                 ex = existing.get(slug)
-                new_tier = classify_tier(slug, core_slugs, vendor_prefixes)
-                if ex and abs(ex[0] - st.st_mtime) < 1e-6:
+                new_tier = "workflow" if kind == "workflow" else classify_tier(slug, core_slugs, vendor_prefixes)
+                if ex and abs(ex[0] - cur_mtime) < 1e-6:
                     if ex[3] != new_tier:
                         tier_updates.append((new_tier, slug))
                     continue
-                rec = parse_skill_md(fpath, core_slugs, vendor_prefixes)
+                rec = parse_workflow_json(fpath) if kind == "workflow" else parse_skill_md(fpath, core_slugs, vendor_prefixes)
                 if ex and ex[1] == rec.sha256:
                     conn.execute(
                         "UPDATE skills SET path=?, mtime=?, tier=?, restricted=? WHERE slug=?",
@@ -244,6 +253,7 @@ class SkillRouter:
 
         return {
             "total_skills": len(self.records),
+            "workflows_count": sum(1 for r in self.records if r.tier == "workflow"),
             "parsed_updated": parsed_count,
             "removed": removed_count,
             "embedded_new": embedded_count,
@@ -432,6 +442,8 @@ class SkillRouter:
             rec = self.records[idx]
             if rec.tier == "owned-core":
                 s *= 1.06
+            elif rec.tier == "workflow":
+                s *= 1.04
             elif rec.tier == "vendor-suite":
                 s *= 0.94
             if rec.restricted:
@@ -487,13 +499,20 @@ class SkillRouter:
 
         if self.config.prompt_lang == "en":
             lines = [
-                "Skill router arbiter: pick the single best matching Skill from candidates. "
+                "Skill & Workflow router arbiter: pick the single best matching Skill or Workflow from candidates. "
                 "For generic Q&A, coding fixes, debugging, regex, arithmetic, translation, concept explanations, or chitchat, pick NONE. "
                 "Never pick [RESTRICTED] skills.",
                 "Candidates:",
             ]
             for c in top_cands:
-                tag = "[CORE]" if c["tier"] == "owned-core" else ("[OWN]" if c["tier"] == "owned" else "[EXT]")
+                if c["tier"] == "owned-core":
+                    tag = "[CORE]"
+                elif c["tier"] == "workflow":
+                    tag = "[WORKFLOW]"
+                elif c["tier"] == "owned":
+                    tag = "[OWN]"
+                else:
+                    tag = "[EXT]"
                 warn = "[RESTRICTED]" if c["restricted"] else ""
                 raw_desc = clean_card_text(c["description"])
                 card = raw_desc[:125]
@@ -503,11 +522,18 @@ class SkillRouter:
             user_msg = f"User request: {query}"
         else:
             lines = [
-                "Skill路由裁判：从候选选最匹配1个Skill，通用问答/改代码/报错/正则/算术/翻译/概念科普/闲聊(含概念讲解类)必选NONE；标[受限]禁选。",
+                "Skill/工作流路由裁判：从候选选最匹配1个Skill或工作流，通用问答/改代码/报错/正则/算术/翻译/概念科普/闲聊(含概念讲解类)必选NONE；标[受限]禁选。",
                 "候选：",
             ]
             for c in top_cands:
-                tag = "[核心]" if c["tier"] == "owned-core" else ("[自有]" if c["tier"] == "owned" else "[外部]")
+                if c["tier"] == "owned-core":
+                    tag = "[核心]"
+                elif c["tier"] == "workflow":
+                    tag = "[工作流]"
+                elif c["tier"] == "owned":
+                    tag = "[自有]"
+                else:
+                    tag = "[外部]"
                 warn = "[受限]" if c["restricted"] else ""
                 raw_desc = clean_card_text(c["description"])
                 if is_mostly_english(raw_desc) and c.get("short_cn"):
@@ -571,12 +597,15 @@ class SkillRouter:
             return None
         cmap = {c["slug"]: c for c in cands}
 
-        # Signal 1: LLM picked a non-restricted skill with grey-zone confidence [0.25, 0.45)
+        # Signal 1: LLM picked a skill/workflow with grey-zone confidence [0.25, 0.45)
         raw_p = dec.get("raw_primary")
-        if raw_p and raw_p in cmap and not cmap[raw_p]["restricted"]:
+        if raw_p and raw_p in cmap:
+            if cmap[raw_p]["restricted"]:
+                return None
             c = cmap[raw_p]
             return {
                 "slug": c["slug"],
+                "tier": c.get("tier", ""),
                 "path": c.get("path", ""),
                 "short_cn": c.get("short_cn") or "",
                 "description": c.get("description", "")[:120],
@@ -585,12 +614,13 @@ class SkillRouter:
                 "top_cos": round(top_cos, 4),
             }
 
-        # Signal 2: Arbiter conservatively returned NONE, yet dense similarity is strongly above negative ceiling (>=0.595)
-        if not deg_dense and top_cos >= 0.595:
+        # Signal 2: Arbiter conservatively returned NONE, yet dense similarity is notably above negative baseline (>=0.55)
+        if not deg_dense and top_cos >= 0.55:
             for c in cands:
                 if not c["restricted"]:
                     return {
                         "slug": c["slug"],
+                        "tier": c.get("tier", ""),
                         "path": c.get("path", ""),
                         "short_cn": c.get("short_cn") or "",
                         "description": c.get("description", "")[:120],
@@ -679,6 +709,7 @@ class SkillRouter:
                 combo.append(
                     {
                         "slug": primary,
+                        "tier": first_item.get("tier", ""),
                         "short_cn": first_item.get("short_cn", ""),
                         "description": first_item.get("description", "")[:140],
                         "path": first_item.get("path", ""),
@@ -948,6 +979,7 @@ class SkillRouter:
         synth_enriched = sum(1 for r in self.records if r.synth_queries or r.short_cn)
         restricted_cnt = sum(1 for r in self.records if r.restricted)
         core_cnt = sum(1 for r in self.records if r.tier == "owned-core")
+        wf_cnt = sum(1 for r in self.records if r.tier == "workflow")
         vendor_cnt = sum(1 for r in self.records if r.tier == "vendor-suite")
         return {
             "total_skills": len(self.records),
@@ -955,11 +987,13 @@ class SkillRouter:
             "synth_enriched_skills": synth_enriched,
             "tier_breakdown": {
                 "owned-core": core_cnt,
-                "owned": len(self.records) - core_cnt - vendor_cnt,
+                "workflow": wf_cnt,
+                "owned": len(self.records) - core_cnt - wf_cnt - vendor_cnt,
                 "vendor-suite": vendor_cnt,
                 "restricted": restricted_cnt,
             },
             "skills_dirs": [str(p) for p in self.config.skills_dirs],
+            "workflows_dirs": [str(p) for p in self.config.workflows_dirs],
             "db_path": str(self.config.db_path),
             "db_size_kb": round(self.config.db_path.stat().st_size / 1024.0, 1)
             if self.config.db_path.exists()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -124,6 +125,115 @@ def discover_skill_files(skills_dirs: tuple[Path, ...]) -> dict[str, Path]:
             if skill_md.is_file() and entry.name not in found:
                 found[entry.name] = skill_md
     return found
+
+
+def discover_workflow_files(workflows_dirs: tuple[Path, ...]) -> dict[str, Path]:
+    """Discover `<dir>/<slug>/workflow.json` across configured workflow roots."""
+    found: dict[str, Path] = {}
+    for root in workflows_dirs:
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if not entry.is_dir() or should_skip_dir(entry.name):
+                continue
+            wf_json = entry / "workflow.json"
+            if wf_json.is_file() and entry.name not in found:
+                found[entry.name] = wf_json
+    return found
+
+
+def workflow_mtime(json_path: Path) -> float:
+    """Return latest mtime across workflow.json and its entry script if present."""
+    mtime = json_path.stat().st_mtime
+    try:
+        data = json.loads(json_path.read_text("utf-8", errors="ignore"))
+        entry_name = str(data.get("entry") or "workflow.py").strip()
+        if entry_name:
+            entry_path = json_path.parent / entry_name
+            if entry_path.is_file():
+                mtime = max(mtime, entry_path.stat().st_mtime)
+    except Exception:
+        pass
+    return mtime
+
+
+def _extract_python_docstring(code: str) -> str:
+    try:
+        mod = ast.parse(code)
+        doc = ast.get_docstring(mod)
+        if doc:
+            return doc.strip()
+    except Exception:
+        pass
+    m = re.match(r'^\s*(?:"""(.*?)"""|\'\'\'(.*?)\'\'\')', code, re.S)
+    if m:
+        return (m.group(1) or m.group(2) or "").strip()
+    return ""
+
+
+def parse_workflow_json(json_path: Path) -> SkillRecord:
+    """Parse `<slug>/workflow.json` + entry script docstring/phases into a SkillRecord (`tier='workflow'`)."""
+    raw_json = json_path.read_bytes()
+    data: dict = {}
+    try:
+        data = json.loads(raw_json.decode("utf-8", "ignore"))
+    except Exception:
+        data = {}
+
+    slug = str(data.get("name") or json_path.parent.name).strip() or json_path.parent.name
+    title = str(data.get("title") or slug).strip()
+    runtime = str(data.get("runtime") or "workflow").strip()
+    mode = str(data.get("mode") or "").strip()
+    entry_name = str(data.get("entry") or "workflow.py").strip()
+    entry_path = json_path.parent / entry_name
+
+    hasher = hashlib.sha256(raw_json)
+    mtime = json_path.stat().st_mtime
+    doc = ""
+    phases: list[str] = []
+    target_path = json_path
+
+    if entry_path.is_file():
+        target_path = entry_path
+        raw_entry = entry_path.read_bytes()
+        hasher.update(b"\n---ENTRY---\n")
+        hasher.update(raw_entry)
+        mtime = max(mtime, entry_path.stat().st_mtime)
+        code = raw_entry.decode("utf-8", "ignore")
+        doc = _extract_python_docstring(code)
+        phases = [p.strip() for p in re.findall(r'\bphase\(\s*["\']([^"\']+)["\']\s*\)', code) if p.strip()]
+
+    explicit_desc = str(data.get("description") or "").strip()
+    doc_oneline = re.sub(r"\s+", " ", doc).strip()
+    prefix = f"[Workflow/{runtime}{('/' + mode) if mode else ''}] {title}"
+    parts = [prefix]
+    if explicit_desc:
+        parts.append(explicit_desc)
+    if doc_oneline and doc_oneline not in prefix:
+        parts.append(doc_oneline[:450])
+    desc = " — ".join(parts)[:680]
+
+    headings_items: list[str] = [title] + phases[:12]
+    headings = " | ".join(dict.fromkeys(h for h in headings_items if h))
+
+    args_props = ((data.get("argsSchema") or {}).get("properties") or {}) if isinstance(data.get("argsSchema"), dict) else {}
+    args_note = f" Args: {', '.join(sorted(args_props.keys()))}." if args_props else ""
+    body_snippet = re.sub(r"\s+", " ", f"{doc_oneline}{args_note} {' '.join(phases)}").strip()[:700]
+
+    restricted = bool(STRICT_RESTRICTED_RE.search(desc))
+    return SkillRecord(
+        slug=slug,
+        path=str(target_path),
+        mtime=mtime,
+        sha256=hasher.hexdigest(),
+        tier="workflow",
+        restricted=restricted,
+        name=title,
+        description=desc,
+        anti_triggers="",
+        headings=headings,
+        body_snippet=body_snippet,
+    )
 
 
 def parse_skill_md(

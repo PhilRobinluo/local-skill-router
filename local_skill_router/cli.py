@@ -16,6 +16,8 @@ from .synth import build_synthetic_queries
 def _apply_common_overrides(cfg: RouterConfig, args: argparse.Namespace) -> RouterConfig:
     if getattr(args, "skills_dir", None):
         cfg.skills_dirs = tuple(Path(p).expanduser().resolve() for p in args.skills_dir)
+    if getattr(args, "workflows_dir", None):
+        cfg.workflows_dirs = tuple(Path(p).expanduser().resolve() for p in args.workflows_dir)
     if getattr(args, "data_dir", None):
         cfg.data_dir = Path(args.data_dir).expanduser().resolve()
     if getattr(args, "packs_dir", None):
@@ -37,6 +39,7 @@ def _apply_common_overrides(cfg: RouterConfig, args: argparse.Namespace) -> Rout
 
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--skills-dir", action="append", help="Skill root directory (repeatable)")
+    p.add_argument("--workflows-dir", action="append", help="Workflow root directory (repeatable)")
     p.add_argument("--data-dir", type=str, help="Index/cache storage directory")
     p.add_argument("--packs-dir", type=str, help="Optional packs JSON directory for core skill tiering")
     p.add_argument("--no-ollama", action="store_true", help="Disable Ollama dense vector stage (EXP-16 mode)")
