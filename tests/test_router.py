@@ -91,8 +91,20 @@ class TestRouterAndFMEA(unittest.TestCase):
 
     def test_grey_zone_suggestion_filters_restricted_and_low_cosine(self) -> None:
         cands = [
-            {"slug": "legacy-cdp-scraper", "restricted": True, "short_cn": "旧爬虫", "description": "Legacy"},
-            {"slug": "sql-query-tuner", "restricted": False, "short_cn": "SQL调优", "description": "Analyze slow SQL"},
+            {
+                "slug": "legacy-cdp-scraper",
+                "path": "/tmp/legacy-cdp-scraper/SKILL.md",
+                "restricted": True,
+                "short_cn": "旧爬虫",
+                "description": "Legacy",
+            },
+            {
+                "slug": "sql-query-tuner",
+                "path": "/tmp/sql-query-tuner/SKILL.md",
+                "restricted": False,
+                "short_cn": "SQL调优",
+                "description": "Analyze slow SQL",
+            },
         ]
         # Low-confidence near-miss skips restricted skill, picks valid skill
         sug_ok = self.router._build_suggestion(
@@ -103,6 +115,7 @@ class TestRouterAndFMEA(unittest.TestCase):
         )
         self.assertIsNotNone(sug_ok)
         self.assertEqual(sug_ok["slug"], "sql-query-tuner")
+        self.assertEqual(sug_ok["path"], "/tmp/sql-query-tuner/SKILL.md")
         self.assertEqual(sug_ok["reason"], "low_conf_near_miss")
 
         # Restricted raw_primary must NEVER be suggested
@@ -118,6 +131,7 @@ class TestRouterAndFMEA(unittest.TestCase):
         sug_sem = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.61, deg_dense=False)
         self.assertIsNotNone(sug_sem)
         self.assertEqual(sug_sem["slug"], "sql-query-tuner")
+        self.assertEqual(sug_sem["path"], "/tmp/sql-query-tuner/SKILL.md")
         self.assertEqual(sug_sem["reason"], "high_semantic_near_miss")
 
         sug_cold = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.54, deg_dense=False)
@@ -137,6 +151,8 @@ class TestRouterAndFMEA(unittest.TestCase):
         self.assertEqual(len(plan["steps"]), 2)
         combo_slugs = [c["slug"] for c in plan["recommended_combo"]]
         self.assertEqual(combo_slugs, ["database-migration-guard", "sql-query-tuner"])
+        for item in plan["recommended_combo"]:
+            self.assertTrue(Path(item["path"]).is_file())
 
         # Verify MCP tools/call handles steps=[...] cleanly
         resp = handle_rpc_request(

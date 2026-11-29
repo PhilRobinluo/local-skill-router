@@ -577,6 +577,7 @@ class SkillRouter:
             c = cmap[raw_p]
             return {
                 "slug": c["slug"],
+                "path": c.get("path", ""),
                 "short_cn": c.get("short_cn") or "",
                 "description": c.get("description", "")[:120],
                 "reason": "low_conf_near_miss",
@@ -590,6 +591,7 @@ class SkillRouter:
                 if not c["restricted"]:
                     return {
                         "slug": c["slug"],
+                        "path": c.get("path", ""),
                         "short_cn": c.get("short_cn") or "",
                         "description": c.get("description", "")[:120],
                         "reason": "high_semantic_near_miss",

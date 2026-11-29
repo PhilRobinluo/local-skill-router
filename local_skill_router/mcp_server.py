@@ -17,7 +17,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "Ollama bge-m3 semantic gate -> local System-1 strict-enum arbiter). "
             "Plan-then-Route: think first about HOW to solve the problem, then search by target capability/method "
             "(not raw surface nouns). Pass 'query' for 1-step tasks, or 'steps' (2-5 decomposed solution steps) "
-            "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested'."
+            "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested' (with exact SKILL.md 'path')."
         ),
         "inputSchema": {
             "type": "object",
