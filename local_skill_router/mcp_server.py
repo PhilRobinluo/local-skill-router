@@ -14,15 +14,26 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "skill_search",
         "description": (
             "Search all local SKILL.md workflows via a 4-stage local cascade (3ms bilingual BM25 -> "
-            "Ollama bge-m3 semantic gate -> local System-1 strict-enum arbiter). Returns 0-3 high-precision "
-            "skills or primary='NONE' (plus optional grey-zone 'suggested' candidate when strongly related "
-            "but conservatively held back). Call before tackling specialized workflows not already loaded."
+            "Ollama bge-m3 semantic gate -> local System-1 strict-enum arbiter). "
+            "Plan-then-Route: think first about HOW to solve the problem, then search by target capability/method "
+            "(not raw surface nouns). Pass 'query' for 1-step tasks, or 'steps' (2-5 decomposed solution steps) "
+            "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested'."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Natural language description of the user task"},
-                "top_k": {"type": "integer", "description": "Max skills to return (1-10, default 3)", "default": 3},
+                "query": {
+                    "type": "string",
+                    "description": "Single target capability or solution-step description (required if 'steps' is omitted)",
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "description": "Decomposed solution steps/capabilities (1-5 items) for multi-skill Plan-then-Route lookup",
+                },
+                "top_k": {"type": "integer", "description": "Max skills per step (1-10, default 3)", "default": 3},
                 "mode": {
                     "type": "string",
                     "enum": ["auto", "hybrid", "bm25_llm", "bm25"],
@@ -30,7 +41,6 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "default": "auto",
                 },
             },
-            "required": ["query"],
             "additionalProperties": False,
         },
     },
@@ -97,12 +107,24 @@ def handle_rpc_request(router: SkillRouter, req: dict[str, Any]) -> dict[str, An
         try:
             if name == "skill_search":
                 router.maybe_refresh()
-                data = router.route(
-                    query=str(args.get("query") or ""),
-                    top_k=int(args.get("top_k") or 3),
-                    mode=str(args.get("mode") or "auto"),
-                    log_trace=True,
-                )
+                raw_steps = args.get("steps")
+                if isinstance(raw_steps, list) and raw_steps:
+                    data = router.route_plan(
+                        steps=[str(s) for s in raw_steps],
+                        top_k=int(args.get("top_k") or 3),
+                        mode=str(args.get("mode") or "auto"),
+                        log_trace=True,
+                    )
+                else:
+                    q_str = str(args.get("query") or "").strip()
+                    if not q_str:
+                        raise ValueError("Either 'query' or non-empty 'steps' is required")
+                    data = router.route(
+                        query=q_str,
+                        top_k=int(args.get("top_k") or 3),
+                        mode=str(args.get("mode") or "auto"),
+                        log_trace=True,
+                    )
             elif name == "skill_read":
                 router.maybe_refresh()
                 data = router.read_skill(

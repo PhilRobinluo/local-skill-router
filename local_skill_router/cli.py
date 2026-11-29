@@ -63,9 +63,15 @@ def main(argv: list[str] | None = None) -> int:
     p_synth.add_argument("--workers", type=int, default=4, help="Concurrent LLM requests (default 4)")
     p_synth.add_argument("--force", action="store_true", help="Regenerate all skills ignoring sha256 cache")
 
-    p_search = sub.add_parser("search", help="Route a natural language task query")
+    p_search = sub.add_parser("search", help="Route a single query or multi-step plan (--step ...)")
     _add_common_flags(p_search)
-    p_search.add_argument("query", type=str, help="Natural language task query")
+    p_search.add_argument("query", nargs="?", default="", help="Single natural language capability query")
+    p_search.add_argument(
+        "--step",
+        action="append",
+        dest="steps",
+        help="Plan-then-Route decomposed step capability (repeatable, 1-5 steps)",
+    )
     p_search.add_argument("--top-k", type=int, default=3, help="Max skills to return (default 3)")
     p_search.add_argument(
         "--mode",
@@ -110,7 +116,12 @@ def main(argv: list[str] | None = None) -> int:
             router.sync_index(with_embeddings=cfg.use_ollama, embed_timeout=5.0)
         else:
             router.load_memory_structures()
-        out = router.route(args.query, top_k=args.top_k, mode=args.mode, log_trace=True)
+        if args.steps:
+            out = router.route_plan(args.steps, top_k=args.top_k, mode=args.mode, log_trace=True)
+        elif args.query:
+            out = router.route(args.query, top_k=args.top_k, mode=args.mode, log_trace=True)
+        else:
+            p_search.error("Provide a query or at least one --step")
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 

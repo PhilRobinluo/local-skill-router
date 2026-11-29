@@ -597,7 +597,7 @@ class SkillRouter:
                     }
         return None
 
-    def _log_trace(self, query: str, mode: str, result: dict[str, Any]) -> None:
+    def _log_trace(self, query: str, mode: str, result: dict[str, Any], via: str = "single") -> None:
         if not self.config.enable_trace:
             return
         try:
@@ -605,6 +605,7 @@ class SkillRouter:
             entry = {
                 "ts": round(time.time(), 3),
                 "mode": mode,
+                "via": via,
                 "query": query[:200],
                 "primary": result.get("primary", "NONE"),
                 "suggested": (result.get("suggested") or {}).get("slug", ""),
@@ -617,6 +618,85 @@ class SkillRouter:
                 fp.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except Exception:
             pass
+
+    def route_plan(
+        self,
+        steps: list[str],
+        top_k: int = 3,
+        mode: str = "auto",
+        dense_timeout: float = 3.0,
+        llm_timeout: float = 8.0,
+        log_trace: bool = True,
+    ) -> dict[str, Any]:
+        """Plan-then-Route: route 1-5 decomposed solution steps and assemble a deduplicated skill combo."""
+        if not self.records:
+            self.load_memory_structures()
+        t0 = time.perf_counter()
+        clean_steps = [str(s).strip() for s in steps if str(s).strip()][:5]
+        if not clean_steps:
+            return {
+                "mode": "plan",
+                "steps": [],
+                "recommended_combo": [],
+                "suggested_extras": [],
+                "total_ms": 0.0,
+            }
+
+        step_results: list[dict[str, Any]] = []
+        combo: list[dict[str, Any]] = []
+        combo_seen: set[str] = set()
+        extras: list[dict[str, Any]] = []
+        extras_seen: set[str] = set()
+
+        for step_q in clean_steps:
+            res = self.route(
+                query=step_q,
+                top_k=top_k,
+                mode=mode,
+                dense_timeout=dense_timeout,
+                llm_timeout=llm_timeout,
+                log_trace=False,
+            )
+            if log_trace:
+                self._log_trace(step_q, res.get("mode", mode), res, via="plan")
+            primary = res.get("primary", "NONE")
+            sug = res.get("suggested")
+            step_results.append(
+                {
+                    "step": step_q,
+                    "primary": primary,
+                    "suggested": sug,
+                    "results": res.get("results", []),
+                    "decision": res.get("decision", {}),
+                    "degraded": res.get("degraded", []),
+                    "total_ms": res.get("total_ms", 0.0),
+                }
+            )
+            if primary != "NONE" and primary not in combo_seen:
+                first_item = (res.get("results") or [{}])[0]
+                combo.append(
+                    {
+                        "slug": primary,
+                        "short_cn": first_item.get("short_cn", ""),
+                        "description": first_item.get("description", "")[:140],
+                        "path": first_item.get("path", ""),
+                        "for_step": step_q,
+                    }
+                )
+                combo_seen.add(primary)
+            elif primary == "NONE" and isinstance(sug, dict):
+                s_slug = sug.get("slug", "")
+                if s_slug and s_slug not in combo_seen and s_slug not in extras_seen:
+                    extras.append({**sug, "for_step": step_q})
+                    extras_seen.add(s_slug)
+
+        return {
+            "mode": "plan",
+            "steps": step_results,
+            "recommended_combo": combo,
+            "suggested_extras": extras,
+            "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
 
     def route(
         self,

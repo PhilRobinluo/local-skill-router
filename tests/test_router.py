@@ -123,6 +123,46 @@ class TestRouterAndFMEA(unittest.TestCase):
         sug_cold = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.54, deg_dense=False)
         self.assertIsNone(sug_cold)
 
+    def test_route_plan_multi_step_combo_and_mcp_steps(self) -> None:
+        plan = self.router.route_plan(
+            steps=[
+                "检查 PostgreSQL ALTER TABLE 迁移脚本是否存在锁表风险",
+                "分析慢 SQL 的 EXPLAIN ANALYZE 执行计划并推荐组合索引",
+            ],
+            top_k=3,
+            mode="bm25",
+            log_trace=False,
+        )
+        self.assertEqual(plan["mode"], "plan")
+        self.assertEqual(len(plan["steps"]), 2)
+        combo_slugs = [c["slug"] for c in plan["recommended_combo"]]
+        self.assertEqual(combo_slugs, ["database-migration-guard", "sql-query-tuner"])
+
+        # Verify MCP tools/call handles steps=[...] cleanly
+        resp = handle_rpc_request(
+            self.router,
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "skill_search",
+                    "arguments": {
+                        "steps": [
+                            "Audit REST OpenAPI schema for breaking changes",
+                            "根据两个 git tag 整理发版日志 Changelog",
+                        ],
+                        "mode": "bm25",
+                    },
+                },
+            },
+        )
+        payload = json.loads(resp["result"]["content"][0]["text"])
+        self.assertEqual(
+            [c["slug"] for c in payload["recommended_combo"]],
+            ["api-contract-auditor", "changelog-release-notes"],
+        )
+
     def test_read_skill_and_mcp_rpc_handlers(self) -> None:
         init = handle_rpc_request(self.router, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(init["result"]["serverInfo"]["name"], "local-skill-router")
