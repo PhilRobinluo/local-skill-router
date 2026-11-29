@@ -19,6 +19,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "(not raw surface nouns). Pass 'query' for 1-step tasks, or 'steps' (2-5 decomposed solution steps) "
             "to assemble a multi-skill combo in one call. Returns primary matches + optional grey-zone 'suggested' (with exact SKILL.md 'path')."
         ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -47,6 +53,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "skill_read",
         "description": "Read the full SKILL.md instructions for a specific skill slug returned by skill_search.",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -64,6 +76,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "skill_index_status",
         "description": "Inspect local Skill Router index health (skill counts, vectors, synthetic queries) and optionally trigger incremental sync.",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
