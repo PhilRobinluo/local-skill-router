@@ -15,8 +15,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Search all local SKILL.md workflows via a 4-stage local cascade (3ms bilingual BM25 -> "
             "Ollama bge-m3 semantic gate -> local System-1 strict-enum arbiter). Returns 0-3 high-precision "
-            "skills or primary='NONE' for generic coding/Q&A tasks. Call before tackling specialized workflows "
-            "whose skill is not already loaded."
+            "skills or primary='NONE' (plus optional grey-zone 'suggested' candidate when strongly related "
+            "but conservatively held back). Call before tackling specialized workflows not already loaded."
         ),
         "inputSchema": {
             "type": "object",

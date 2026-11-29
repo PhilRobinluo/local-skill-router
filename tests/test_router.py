@@ -89,6 +89,40 @@ class TestRouterAndFMEA(unittest.TestCase):
         for item in res["results"]:
             self.assertFalse(item["restricted"])
 
+    def test_grey_zone_suggestion_filters_restricted_and_low_cosine(self) -> None:
+        cands = [
+            {"slug": "legacy-cdp-scraper", "restricted": True, "short_cn": "旧爬虫", "description": "Legacy"},
+            {"slug": "sql-query-tuner", "restricted": False, "short_cn": "SQL调优", "description": "Analyze slow SQL"},
+        ]
+        # Low-confidence near-miss skips restricted skill, picks valid skill
+        sug_ok = self.router._build_suggestion(
+            cands,
+            {"primary": "NONE", "raw_primary": "sql-query-tuner", "confidence": 0.35},
+            top_cos=0.52,
+            deg_dense=False,
+        )
+        self.assertIsNotNone(sug_ok)
+        self.assertEqual(sug_ok["slug"], "sql-query-tuner")
+        self.assertEqual(sug_ok["reason"], "low_conf_near_miss")
+
+        # Restricted raw_primary must NEVER be suggested
+        sug_forb = self.router._build_suggestion(
+            cands,
+            {"primary": "NONE", "raw_primary": "legacy-cdp-scraper", "confidence": 0.40},
+            top_cos=0.55,
+            deg_dense=False,
+        )
+        self.assertIsNone(sug_forb)
+
+        # High semantic near-miss (>=0.595) skips restricted #1 and suggests #2; below 0.595 stays silent
+        sug_sem = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.61, deg_dense=False)
+        self.assertIsNotNone(sug_sem)
+        self.assertEqual(sug_sem["slug"], "sql-query-tuner")
+        self.assertEqual(sug_sem["reason"], "high_semantic_near_miss")
+
+        sug_cold = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.54, deg_dense=False)
+        self.assertIsNone(sug_cold)
+
     def test_read_skill_and_mcp_rpc_handlers(self) -> None:
         init = handle_rpc_request(self.router, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(init["result"]["serverInfo"]["name"], "local-skill-router")

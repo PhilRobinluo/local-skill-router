@@ -551,11 +551,51 @@ class SkillRouter:
         }
         body = self.llm_http.post("/chat/completions", payload, timeout=timeout)
         parsed = json.loads(body["choices"][0]["message"].get("content") or "{}")
-        primary = parsed.get("primary") or "NONE"
+        raw_primary = parsed.get("primary") or "NONE"
         conf = max(0.0, min(1.0, float(parsed.get("confidence", 0.5))))
-        if conf < 0.45:
-            primary = "NONE"
-        return {"primary": primary, "confidence": round(conf, 4)}
+        primary = "NONE" if conf < 0.45 else raw_primary
+        out_dec: dict[str, Any] = {"primary": primary, "confidence": round(conf, 4)}
+        if primary == "NONE" and raw_primary != "NONE" and conf >= 0.25:
+            out_dec["raw_primary"] = raw_primary
+        return out_dec
+
+    def _build_suggestion(
+        self,
+        cands: list[dict[str, Any]],
+        dec: dict[str, Any],
+        top_cos: float,
+        deg_dense: bool,
+    ) -> dict[str, Any] | None:
+        """Return at most 1 non-restricted grey-zone suggestion when primary is NONE (0% FPR on chitchat)."""
+        if dec.get("primary") != "NONE":
+            return None
+        cmap = {c["slug"]: c for c in cands}
+
+        # Signal 1: LLM picked a non-restricted skill with grey-zone confidence [0.25, 0.45)
+        raw_p = dec.get("raw_primary")
+        if raw_p and raw_p in cmap and not cmap[raw_p]["restricted"]:
+            c = cmap[raw_p]
+            return {
+                "slug": c["slug"],
+                "short_cn": c.get("short_cn") or "",
+                "description": c.get("description", "")[:120],
+                "reason": "low_conf_near_miss",
+                "confidence": dec.get("confidence", 0.0),
+                "top_cos": round(top_cos, 4),
+            }
+
+        # Signal 2: Arbiter conservatively returned NONE, yet dense similarity is strongly above negative ceiling (>=0.595)
+        if not deg_dense and top_cos >= 0.595:
+            for c in cands:
+                if not c["restricted"]:
+                    return {
+                        "slug": c["slug"],
+                        "short_cn": c.get("short_cn") or "",
+                        "description": c.get("description", "")[:120],
+                        "reason": "high_semantic_near_miss",
+                        "top_cos": round(top_cos, 4),
+                    }
+        return None
 
     def _log_trace(self, query: str, mode: str, result: dict[str, Any]) -> None:
         if not self.config.enable_trace:
@@ -567,6 +607,7 @@ class SkillRouter:
                 "mode": mode,
                 "query": query[:200],
                 "primary": result.get("primary", "NONE"),
+                "suggested": (result.get("suggested") or {}).get("slug", ""),
                 "zone": (result.get("decision") or {}).get("zone", ""),
                 "top3": [r["slug"] for r in (result.get("results") or [])[:3]],
                 "degraded": result.get("degraded") or [],
@@ -689,6 +730,7 @@ class SkillRouter:
                 "mode": eff_mode,
                 "primary": "NONE",
                 "results": [],
+                "suggested": None,
                 "decision": {
                     "primary": "NONE",
                     "fast_skipped": True,
@@ -740,12 +782,14 @@ class SkillRouter:
         # Stage 2: Ambiguous Grey Zone -> System-1 Strict-Enum Arbiter
         ordered: list[dict[str, Any]] = []
         dec: dict[str, Any] = {}
+        suggested: dict[str, Any] | None = None
         if use_llm and cands:
             try:
                 dec = self._rerank_llm(query, cands, timeout=llm_timeout)
                 dec["zone"] = "zone2_llm_arbiter"
                 if dec["primary"] == "NONE":
                     ordered = []
+                    suggested = self._build_suggestion(cands, dec, top_cos=top_cos, deg_dense=deg_dense)
                 else:
                     cmap = {c["slug"]: c for c in cands}
                     if dec["primary"] in cmap:
@@ -781,6 +825,7 @@ class SkillRouter:
             "mode": eff_mode,
             "primary": ordered[0]["slug"] if ordered else "NONE",
             "results": ordered[:top_k],
+            "suggested": suggested,
             "decision": dec,
             "degraded": degraded,
             "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
