@@ -83,6 +83,7 @@ _AUTOMATED_PREFIXES: tuple[str, ...] = (
     "[t3 code:",
     "[autoloop_dispatch]",
     "update on pull request #",
+    "context handoff (",
     "[message] timestamp=",
     "[notice]",
     "[system]",

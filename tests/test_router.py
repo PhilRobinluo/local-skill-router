@@ -290,6 +290,7 @@ class TestRouterAndFMEA(unittest.TestCase):
             '[T3 Code: scheduled task "scheduled-task:abc" sent this prompt] 检查 PostgreSQL 迁移锁表',
             "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n[AUTOLOOP_DISPATCH] 巡检",
             "Update on pull request #978 (https://github.com/org/repo/pull/978), checks passed",
+            "Context handoff (full_thread_summary): Provider context handoff. Thread: abc",
         ):
             self.assertEqual(
                 build_hook_response(
