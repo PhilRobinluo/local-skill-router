@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import RouterConfig
+from .hook import run_hook_cli
 from .mcp_server import serve_mcp_stdio
 from .router import SkillRouter
 from .synth import build_synthetic_queries
@@ -95,8 +96,28 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp = sub.add_parser("mcp", help="Run zero-dependency JSON-RPC 2.0 stdio MCP server")
     _add_common_flags(p_mcp)
 
+    p_hook = sub.add_parser("hook", help="Run deterministic PreInvocation / UserPromptSubmit radar hook")
+    _add_common_flags(p_hook)
+    p_hook.add_argument(
+        "--format",
+        choices=["agy", "claude"],
+        default="agy",
+        help="Host hook output schema (default: agy)",
+    )
+    p_hook.add_argument("--dense-timeout", type=float, default=1.8, help="Dense embedding timeout in seconds")
+    p_hook.add_argument("--llm-timeout", type=float, default=3.5, help="Local LLM arbiter timeout in seconds")
+
     args = ap.parse_args(argv)
     cfg = _apply_common_overrides(RouterConfig.from_env(), args)
+
+    if args.command == "hook":
+        return run_hook_cli(
+            cfg,
+            fmt=args.format,
+            dense_timeout=args.dense_timeout,
+            llm_timeout=args.llm_timeout,
+        )
+
     router = SkillRouter(cfg)
 
     if args.command == "mcp":

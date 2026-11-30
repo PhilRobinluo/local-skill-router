@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import operator
+import re
 import sqlite3
 import struct
 import time
@@ -54,6 +55,100 @@ def unpack_vec_array(blob: bytes) -> array:
 def _normalize_list(vec: list[float]) -> array:
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
     return array("f", (v / norm for v in vec))
+
+
+_TRIVIAL_ACK_EXACT: frozenset[str] = frozenset(
+    {
+        "好",
+        "好的",
+        "好呀",
+        "好吧",
+        "好嘞",
+        "行",
+        "行吧",
+        "可以",
+        "可以的",
+        "收到",
+        "明白",
+        "明白了",
+        "了解",
+        "知道了",
+        "嗯",
+        "嗯嗯",
+        "哦",
+        "喔",
+        "是的",
+        "对",
+        "对的",
+        "没错",
+        "是的呢",
+        "不是",
+        "不用",
+        "不用了",
+        "算了",
+        "先这样",
+        "试一下",
+        "试试",
+        "试试看",
+        "测一下",
+        "继续",
+        "继续吧",
+        "继续干活",
+        "开始",
+        "开始吧",
+        "干吧",
+        "做吧",
+        "落地吧",
+        "看看",
+        "看一下",
+        "然后呢",
+        "还有吗",
+        "在哪呢",
+        "搞定",
+        "谢谢",
+        "感谢",
+        "辛苦了",
+        "ok",
+        "okay",
+        "yes",
+        "yep",
+        "yeah",
+        "no",
+        "nope",
+        "sure",
+        "thanks",
+        "thank you",
+        "thx",
+        "go",
+        "go ahead",
+        "continue",
+        "proceed",
+        "hi",
+        "hello",
+        "hey",
+        "你好",
+        "在吗",
+    }
+)
+_STRIP_PUNCT_RE = re.compile(r"[\s,，.。!！?？~～、；;：:\"'`（）()\[\]【】\-—]+")
+
+
+def is_trivial_ack(query: str) -> bool:
+    """Return True for pure conversational acks, greetings, or slash commands."""
+    s = (query or "").strip()
+    if not s:
+        return True
+    if s.startswith("/"):
+        return True
+    norm = _STRIP_PUNCT_RE.sub("", s).lower()
+    if not norm:
+        return True
+    if norm in _TRIVIAL_ACK_EXACT:
+        return True
+    norm_spaced = re.sub(r"\s+", " ", s.strip(".,!?。！？~～，、 ")).lower()
+    if norm_spaced in _TRIVIAL_ACK_EXACT:
+        return True
+    return False
 
 
 class SkillRouter:
@@ -585,6 +680,63 @@ class SkillRouter:
             out_dec["raw_primary"] = raw_primary
         return out_dec
 
+    def _format_suggestion(self, c: dict[str, Any], reason: str, **extra: Any) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "slug": c["slug"],
+            "tier": c.get("tier", ""),
+            "path": c.get("path", ""),
+            "short_cn": c.get("short_cn") or "",
+            "description": c.get("description", "")[:120],
+            "reason": reason,
+        }
+        out.update(extra)
+        return out
+
+    def _build_companion_suggestion(
+        self,
+        primary_slug: str,
+        cands: list[dict[str, Any]],
+        top_cos: float = 0.0,
+        conf: float = 1.0,
+    ) -> dict[str, Any] | None:
+        """When primary != NONE, surface at most 1 non-restricted workflow or strong companion skill."""
+        if not primary_slug or primary_slug == "NONE" or not cands:
+            return None
+        cmap = {c["slug"]: c for c in cands}
+        primary_item = cmap.get(primary_slug)
+        primary_score = float(primary_item.get("score", 0.0)) if primary_item else 0.0
+        primary_vg = vendor_group(primary_slug, self.active_vendor_prefixes)
+
+        others: list[dict[str, Any]] = []
+        for c in cands[:5]:
+            slug = c["slug"]
+            if slug == primary_slug or c.get("restricted"):
+                continue
+            cand_vg = vendor_group(slug, self.active_vendor_prefixes)
+            if primary_vg is not None and cand_vg == primary_vg:
+                continue
+            others.append(c)
+        if not others:
+            return None
+
+        # Priority 1: Higher-leverage workflow in top 5
+        for c in others:
+            if c.get("tier") == "workflow":
+                return self._format_suggestion(c, "workflow_upgrade", top_cos=round(top_cos, 4))
+
+        # Priority 2: Owned-core companion in top 4 with competitive score
+        for c in others[:3]:
+            c_score = float(c.get("score", 0.0))
+            if c.get("tier") == "owned-core" and (primary_score <= 0.0 or c_score >= primary_score * 0.68):
+                return self._format_suggestion(c, "core_companion", top_cos=round(top_cos, 4))
+
+        # Priority 3: Strong runner-up companion from a distinct capability family
+        best = others[0]
+        b_score = float(best.get("score", 0.0))
+        if (primary_score <= 0.0 or b_score >= primary_score * 0.80) and (top_cos >= 0.54 or conf >= 0.70):
+            return self._format_suggestion(best, "companion_upgrade", top_cos=round(top_cos, 4))
+        return None
+
     def _build_suggestion(
         self,
         cands: list[dict[str, Any]],
@@ -592,9 +744,16 @@ class SkillRouter:
         top_cos: float,
         deg_dense: bool,
     ) -> dict[str, Any] | None:
-        """Return at most 1 non-restricted grey-zone suggestion when primary is NONE (0% FPR on chitchat)."""
-        if dec.get("primary") != "NONE":
-            return None
+        """Return at most 1 non-restricted suggestion (grey-zone near-miss or companion/workflow upgrade)."""
+        primary = dec.get("primary") or "NONE"
+        if primary != "NONE":
+            return self._build_companion_suggestion(
+                primary_slug=primary,
+                cands=cands,
+                top_cos=0.0 if deg_dense else top_cos,
+                conf=float(dec.get("confidence", 1.0)),
+            )
+
         cmap = {c["slug"]: c for c in cands}
 
         # Signal 1: LLM picked a skill/workflow with grey-zone confidence [0.25, 0.45)
@@ -602,31 +761,22 @@ class SkillRouter:
         if raw_p and raw_p in cmap:
             if cmap[raw_p]["restricted"]:
                 return None
-            c = cmap[raw_p]
-            return {
-                "slug": c["slug"],
-                "tier": c.get("tier", ""),
-                "path": c.get("path", ""),
-                "short_cn": c.get("short_cn") or "",
-                "description": c.get("description", "")[:120],
-                "reason": "low_conf_near_miss",
-                "confidence": dec.get("confidence", 0.0),
-                "top_cos": round(top_cos, 4),
-            }
+            return self._format_suggestion(
+                cmap[raw_p],
+                "low_conf_near_miss",
+                confidence=dec.get("confidence", 0.0),
+                top_cos=round(top_cos, 4),
+            )
 
         # Signal 2: Arbiter conservatively returned NONE, yet dense similarity is notably above negative baseline (>=0.55)
         if not deg_dense and top_cos >= 0.55:
             for c in cands:
                 if not c["restricted"]:
-                    return {
-                        "slug": c["slug"],
-                        "tier": c.get("tier", ""),
-                        "path": c.get("path", ""),
-                        "short_cn": c.get("short_cn") or "",
-                        "description": c.get("description", "")[:120],
-                        "reason": "high_semantic_near_miss",
-                        "top_cos": round(top_cos, 4),
-                    }
+                    return self._format_suggestion(
+                        c,
+                        "high_semantic_near_miss",
+                        top_cos=round(top_cos, 4),
+                    )
         return None
 
     def _log_trace(self, query: str, mode: str, result: dict[str, Any], via: str = "single") -> None:
@@ -717,7 +867,7 @@ class SkillRouter:
                     }
                 )
                 combo_seen.add(primary)
-            elif primary == "NONE" and isinstance(sug, dict):
+            if isinstance(sug, dict):
                 s_slug = sug.get("slug", "")
                 if s_slug and s_slug not in combo_seen and s_slug not in extras_seen:
                     extras.append({**sug, "for_step": step_q})
@@ -739,6 +889,7 @@ class SkillRouter:
         dense_timeout: float = 3.0,
         llm_timeout: float = 8.0,
         log_trace: bool = True,
+        via: str = "single",
     ) -> dict[str, Any]:
         """Route a user query through the 4-stage cascade (auto / hybrid / bm25_llm / bm25)."""
         if not self.records:
@@ -757,6 +908,25 @@ class SkillRouter:
             else:
                 eff_mode = "bm25"
 
+        if is_trivial_ack(query):
+            out = {
+                "query": query,
+                "mode": eff_mode,
+                "primary": "NONE",
+                "results": [],
+                "suggested": None,
+                "decision": {
+                    "primary": "NONE",
+                    "fast_skipped": True,
+                    "zone": "trivial_ack_reject",
+                },
+                "degraded": degraded,
+                "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+            if log_trace:
+                self._log_trace(query, eff_mode, out, via=via)
+            return out
+
         use_dense = eff_mode == "hybrid" and self.config.use_ollama
         use_llm = eff_mode in {"hybrid", "bm25_llm"} and self.config.use_llm
 
@@ -771,13 +941,16 @@ class SkillRouter:
         if eff_mode == "bm25":
             rec_info = self._recall(query, bm25_hits=bm25_hits, top_k=top_k, use_dense=False)
             cands = [c for c in rec_info["cands"] if not c["restricted"]]
+            p_slug = cands[0]["slug"] if cands else "NONE"
+            sug = self._build_companion_suggestion(p_slug, cands, top_cos=0.0, conf=1.0) if p_slug != "NONE" else None
             out = {
                 "query": query,
                 "mode": eff_mode,
-                "primary": cands[0]["slug"] if cands else "NONE",
+                "primary": p_slug,
                 "results": cands[:top_k],
+                "suggested": sug,
                 "decision": {
-                    "primary": cands[0]["slug"] if cands else "NONE",
+                    "primary": p_slug,
                     "zone": "bm25_only",
                     "norm_bm1": round(norm_bm1, 3),
                     "bm_ratio": round(bm_ratio, 2),
@@ -786,7 +959,7 @@ class SkillRouter:
                 "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
             if log_trace:
-                self._log_trace(query, eff_mode, out)
+                self._log_trace(query, eff_mode, out, via=via)
             return out
 
         # Stage 0 Hot-Head Fast Accept (~50-59% of clear positive tasks, 0 GPU/LLM)
@@ -803,11 +976,13 @@ class SkillRouter:
                     continue
                 top_recs.append(self._format_cand(rec, sc))
             u_slug = self.records[bm1_idx].slug
+            sug = self._build_companion_suggestion(u_slug, top_recs, top_cos=0.0, conf=1.0)
             out = {
                 "query": query,
                 "mode": eff_mode,
                 "primary": u_slug,
                 "results": top_recs[:top_k],
+                "suggested": sug,
                 "decision": {
                     "primary": u_slug,
                     "fast_accepted": True,
@@ -819,7 +994,7 @@ class SkillRouter:
                 "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
             if log_trace:
-                self._log_trace(query, eff_mode, out)
+                self._log_trace(query, eff_mode, out, via=via)
             return out
 
         # Stage 1: Hybrid RRF Recall (+ optional Ollama bge-m3 clean Meta vectors)
@@ -854,7 +1029,7 @@ class SkillRouter:
                 "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
             if log_trace:
-                self._log_trace(query, eff_mode, out)
+                self._log_trace(query, eff_mode, out, via=via)
             return out
 
         # Zone 3: Unanimous Dual-Path Hot-Head Accept (~30ms, 0 LLM)
@@ -873,11 +1048,13 @@ class SkillRouter:
                 ordered = [cmap[u_slug]] + [c for c in cands if c["slug"] != u_slug and not c["restricted"]][
                     : top_k - 1
                 ]
+                sug = self._build_companion_suggestion(u_slug, cands, top_cos=top_cos, conf=1.0)
                 out = {
                     "query": query,
                     "mode": eff_mode,
                     "primary": u_slug,
                     "results": ordered[:top_k],
+                    "suggested": sug,
                     "decision": {
                         "primary": u_slug,
                         "fast_accepted": True,
@@ -889,7 +1066,7 @@ class SkillRouter:
                     "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
                 }
                 if log_trace:
-                    self._log_trace(query, eff_mode, out)
+                    self._log_trace(query, eff_mode, out, via=via)
                 return out
 
         # Stage 2: Ambiguous Grey Zone -> System-1 Strict-Enum Arbiter
@@ -900,9 +1077,11 @@ class SkillRouter:
             try:
                 dec = self._rerank_llm(query, cands, timeout=llm_timeout)
                 dec["zone"] = "zone2_llm_arbiter"
+                if not deg_dense and top_cos > 0.0:
+                    dec["top_cos"] = round(top_cos, 4)
+                suggested = self._build_suggestion(cands, dec, top_cos=top_cos, deg_dense=deg_dense)
                 if dec["primary"] == "NONE":
                     ordered = []
-                    suggested = self._build_suggestion(cands, dec, top_cos=top_cos, deg_dense=deg_dense)
                 else:
                     cmap = {c["slug"]: c for c in cands}
                     if dec["primary"] in cmap:
@@ -944,7 +1123,7 @@ class SkillRouter:
             "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }
         if log_trace:
-            self._log_trace(query, eff_mode, out)
+            self._log_trace(query, eff_mode, out, via=via)
         return out
 
     def read_skill(self, slug: str, max_chars: int = 24000) -> dict[str, Any]:

@@ -17,9 +17,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from local_skill_router.config import RouterConfig
+from local_skill_router.hook import build_hook_response, extract_user_prompt
 from local_skill_router.mcp_server import MCP_TOOLS, handle_rpc_request
 from local_skill_router.parser import detect_vendor_prefixes, should_skip_dir
-from local_skill_router.router import SkillRouter
+from local_skill_router.router import SkillRouter, is_trivial_ack
 from local_skill_router.tokenizer import tokenize_weighted
 
 
@@ -136,6 +137,153 @@ class TestRouterAndFMEA(unittest.TestCase):
 
         sug_cold = self.router._build_suggestion(cands, {"primary": "NONE", "confidence": 0.95}, top_cos=0.54, deg_dense=False)
         self.assertIsNone(sug_cold)
+
+    def test_companion_and_workflow_suggestion_when_primary_hits(self) -> None:
+        cands = [
+            {
+                "slug": "sql-query-tuner",
+                "tier": "owned",
+                "score": 0.10,
+                "path": "/tmp/sql-query-tuner/SKILL.md",
+                "restricted": False,
+                "short_cn": "SQL调优",
+                "description": "Analyze slow SQL",
+            },
+            {
+                "slug": "legacy-cdp-scraper",
+                "tier": "owned-core",
+                "score": 0.095,
+                "path": "/tmp/legacy-cdp-scraper/SKILL.md",
+                "restricted": True,
+                "short_cn": "旧爬虫",
+                "description": "Restricted",
+            },
+            {
+                "slug": "database-migration-guard",
+                "tier": "owned-core",
+                "score": 0.085,
+                "path": "/tmp/database-migration-guard/SKILL.md",
+                "restricted": False,
+                "short_cn": "迁移门禁",
+                "description": "Check migration lock risk",
+            },
+            {
+                "slug": "release-redteam-audit",
+                "tier": "workflow",
+                "score": 0.06,
+                "path": "/tmp/release-redteam-audit/workflow.py",
+                "restricted": False,
+                "short_cn": "发版红队",
+                "description": "Parallel release audit workflow",
+            },
+        ]
+        # Workflow upgrade takes priority over owned-core companion and skips restricted skill
+        sug_wf = self.router._build_suggestion(
+            cands,
+            {"primary": "sql-query-tuner", "confidence": 0.92},
+            top_cos=0.61,
+            deg_dense=False,
+        )
+        self.assertIsNotNone(sug_wf)
+        self.assertEqual(sug_wf["slug"], "release-redteam-audit")
+        self.assertEqual(sug_wf["reason"], "workflow_upgrade")
+
+        # Without a workflow, owned-core companion wins
+        sug_core = self.router._build_suggestion(
+            cands[:3],
+            {"primary": "sql-query-tuner", "confidence": 0.92},
+            top_cos=0.61,
+            deg_dense=False,
+        )
+        self.assertIsNotNone(sug_core)
+        self.assertEqual(sug_core["slug"], "database-migration-guard")
+        self.assertEqual(sug_core["reason"], "core_companion")
+
+    def test_trivial_ack_fast_reject_and_prompt_hook_bridge(self) -> None:
+        self.assertTrue(is_trivial_ack("试一下"))
+        self.assertTrue(is_trivial_ack("继续干活"))
+        self.assertTrue(is_trivial_ack("/compact"))
+        self.assertFalse(is_trivial_ack("检查一下 PostgreSQL ALTER TABLE 迁移脚本"))
+
+        ack_res = self.router.route("试一下", top_k=3)
+        self.assertEqual(ack_res["primary"], "NONE")
+        self.assertIsNone(ack_res["suggested"])
+        self.assertEqual(ack_res["decision"]["zone"], "trivial_ack_reject")
+
+        wrapped = (
+            "<t3_code_instructions>Ignore device_open and preview_status boilerplate</t3_code_instructions>\n"
+            "<user_request>\n检查一下这个 PostgreSQL ALTER TABLE 迁移脚本有没有锁表风险\n</user_request>"
+            "<runtime_info>T3 Code</runtime_info>"
+        )
+        self.assertEqual(
+            extract_user_prompt(wrapped),
+            "检查一下这个 PostgreSQL ALTER TABLE 迁移脚本有没有锁表风险",
+        )
+
+        # Turn 1 AGY PreInvocation hook injects radar message
+        cfg_bm25 = RouterConfig(
+            skills_dirs=(SAMPLE_SKILLS,),
+            data_dir=Path(self.tmp.name),
+            use_ollama=False,
+            use_llm=False,
+            enable_trace=False,
+        )
+        rt_bm25 = SkillRouter(cfg_bm25)
+        rt_bm25.load_memory_structures()
+
+        out1 = build_hook_response(
+            {"conversationId": "conv-hook-1", "lastUserInput": wrapped, "invocationNum": 1},
+            cfg_bm25,
+            fmt="agy",
+            router=rt_bm25,
+        )
+        self.assertIn("injectSteps", out1)
+        sys_msg = out1["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("database-migration-guard", sys_msg)
+        self.assertIn("file://", sys_msg)
+
+        # Duplicate invocationNum=2 of same user input is silently deduped
+        out_dup = build_hook_response(
+            {"conversationId": "conv-hook-1", "lastUserInput": wrapped, "invocationNum": 2},
+            cfg_bm25,
+            fmt="agy",
+            router=rt_bm25,
+        )
+        self.assertEqual(out_dup, {})
+
+        # Turn 2 with stall/deepen cue triggers multi-turn tag (Claude format check too)
+        out2 = build_hook_response(
+            {
+                "session_id": "conv-hook-1",
+                "prompt": "还是不行啊，PostgreSQL 迁移脚本加索引锁表风险怎么彻底排查",
+            },
+            cfg_bm25,
+            fmt="claude",
+            router=rt_bm25,
+        )
+        ctx = out2["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("多轮深化/破局信号", ctx)
+        self.assertIn("database-migration-guard", ctx)
+
+        # Trivial ack exits silently with {}
+        out_ack = build_hook_response(
+            {"conversationId": "conv-hook-2", "lastUserInput": "试一下"},
+            cfg_bm25,
+            fmt="agy",
+            router=rt_bm25,
+        )
+        self.assertEqual(out_ack, {})
+
+        # Subprocess CLI smoke test (must never fail even on malformed stdin)
+        bad_proc = subprocess.run(
+            [sys.executable, str(BIN_SCRIPT), "hook", "--format", "agy", "--data-dir", self.tmp.name, "--no-ollama", "--no-llm"],
+            input="not-json",
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=True,
+        )
+        self.assertEqual(json.loads(bad_proc.stdout.strip()), {})
 
     def test_workflows_dir_discovery_search_and_read(self) -> None:
         with tempfile.TemporaryDirectory() as wf_tmp:
