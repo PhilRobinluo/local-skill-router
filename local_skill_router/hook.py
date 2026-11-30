@@ -79,8 +79,35 @@ def extract_user_prompt(raw_text: str) -> str:
     return text
 
 
-def is_hook_skippable(clean_prompt: str) -> bool:
+_AUTOMATED_PREFIXES: tuple[str, ...] = (
+    "[t3 code:",
+    "[autoloop_dispatch]",
+    "update on pull request #",
+    "[message] timestamp=",
+    "[notice]",
+    "[system]",
+)
+
+
+def is_automated_dispatch(raw_text: str, clean_prompt: str) -> bool:
+    """Skip machine-generated scheduled tasks, inter-agent relays, PR watch updates, and autoloop dispatches."""
+    for s in (clean_prompt, raw_text):
+        low = (s or "").lstrip().lower()
+        if any(low.startswith(p) for p in _AUTOMATED_PREFIXES):
+            return True
+        if "[autoloop_dispatch]" in low[:400]:
+            return True
+        if "[t3 code: scheduled task" in low[:260] or "[t3 code: this message came through t3 code's tools" in low[:260]:
+            return True
+        if "[t3 code: the agent in t3 thread" in low[:260]:
+            return True
+    return False
+
+
+def is_hook_skippable(clean_prompt: str, raw_text: str = "") -> bool:
     """Fast <1ms pre-filter before touching SQLite/embeddings."""
+    if is_automated_dispatch(raw_text, clean_prompt):
+        return True
     if not clean_prompt or is_trivial_ack(clean_prompt):
         return True
     meaningful = "".join(_MEANINGFUL_RE.findall(clean_prompt))
@@ -193,7 +220,7 @@ def build_hook_response(
         or ""
     )
     clean_prompt = extract_user_prompt(str(raw_prompt))
-    if is_hook_skippable(clean_prompt):
+    if is_hook_skippable(clean_prompt, str(raw_prompt)):
         return {}
 
     conv_id = str(payload.get("conversationId") or payload.get("session_id") or payload.get("sessionId") or "").strip()

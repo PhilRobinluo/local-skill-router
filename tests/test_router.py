@@ -170,14 +170,14 @@ class TestRouterAndFMEA(unittest.TestCase):
             {
                 "slug": "release-redteam-audit",
                 "tier": "workflow",
-                "score": 0.06,
+                "score": 0.08,
                 "path": "/tmp/release-redteam-audit/workflow.py",
                 "restricted": False,
                 "short_cn": "发版红队",
                 "description": "Parallel release audit workflow",
             },
         ]
-        # Workflow upgrade takes priority over owned-core companion and skips restricted skill
+        # Competitive workflow upgrade takes priority over owned-core companion and skips restricted skill
         sug_wf = self.router._build_suggestion(
             cands,
             {"primary": "sql-query-tuner", "confidence": 0.92},
@@ -187,6 +187,18 @@ class TestRouterAndFMEA(unittest.TestCase):
         self.assertIsNotNone(sug_wf)
         self.assertEqual(sug_wf["slug"], "release-redteam-audit")
         self.assertEqual(sug_wf["reason"], "workflow_upgrade")
+
+        # Weak-scoring workflow must NOT hijack a stronger owned-core companion
+        weak_wf_cands = [*cands[:3], {**cands[3], "score": 0.05}]
+        sug_weak_wf = self.router._build_suggestion(
+            weak_wf_cands,
+            {"primary": "sql-query-tuner", "confidence": 0.92},
+            top_cos=0.61,
+            deg_dense=False,
+        )
+        self.assertIsNotNone(sug_weak_wf)
+        self.assertEqual(sug_weak_wf["slug"], "database-migration-guard")
+        self.assertEqual(sug_weak_wf["reason"], "core_companion")
 
         # Without a workflow, owned-core companion wins
         sug_core = self.router._build_suggestion(
@@ -265,7 +277,7 @@ class TestRouterAndFMEA(unittest.TestCase):
         self.assertIn("多轮深化/破局信号", ctx)
         self.assertIn("database-migration-guard", ctx)
 
-        # Trivial ack exits silently with {}
+        # Trivial ack & automated machine dispatches exit silently with {}
         out_ack = build_hook_response(
             {"conversationId": "conv-hook-2", "lastUserInput": "试一下"},
             cfg_bm25,
@@ -273,6 +285,21 @@ class TestRouterAndFMEA(unittest.TestCase):
             router=rt_bm25,
         )
         self.assertEqual(out_ack, {})
+
+        for auto_msg in (
+            '[T3 Code: scheduled task "scheduled-task:abc" sent this prompt] 检查 PostgreSQL 迁移锁表',
+            "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n[AUTOLOOP_DISPATCH] 巡检",
+            "Update on pull request #978 (https://github.com/org/repo/pull/978), checks passed",
+        ):
+            self.assertEqual(
+                build_hook_response(
+                    {"conversationId": "conv-auto", "lastUserInput": auto_msg},
+                    cfg_bm25,
+                    fmt="agy",
+                    router=rt_bm25,
+                ),
+                {},
+            )
 
         # Subprocess CLI smoke test (must never fail even on malformed stdin)
         bad_proc = subprocess.run(

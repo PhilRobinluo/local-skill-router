@@ -719,9 +719,10 @@ class SkillRouter:
         if not others:
             return None
 
-        # Priority 1: Higher-leverage workflow in top 5
-        for c in others:
-            if c.get("tier") == "workflow":
+        # Priority 1: Higher-leverage workflow in top 4 with genuinely competitive score
+        for c in others[:3]:
+            c_score = float(c.get("score", 0.0))
+            if c.get("tier") == "workflow" and (primary_score <= 0.0 or c_score >= primary_score * 0.72):
                 return self._format_suggestion(c, "workflow_upgrade", top_cos=round(top_cos, 4))
 
         # Priority 2: Owned-core companion in top 4 with competitive score
