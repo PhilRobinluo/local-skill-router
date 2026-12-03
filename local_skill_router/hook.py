@@ -82,8 +82,11 @@ def extract_user_prompt(raw_text: str) -> str:
 _AUTOMATED_PREFIXES: tuple[str, ...] = (
     "[t3 code:",
     "[autoloop_dispatch]",
+    "[autoloop_",
     "update on pull request #",
     "context handoff (",
+    "delegated task ",
+    "──── from: autoloop-bridge",
     "[message] timestamp=",
     "[notice]",
     "[system]",
@@ -96,7 +99,7 @@ def is_automated_dispatch(raw_text: str, clean_prompt: str) -> bool:
         low = (s or "").lstrip().lower()
         if any(low.startswith(p) for p in _AUTOMATED_PREFIXES):
             return True
-        if "[autoloop_dispatch]" in low[:400]:
+        if "[autoloop_dispatch]" in low[:400] or "from: autoloop-bridge" in low[:260]:
             return True
         if "[t3 code: scheduled task" in low[:260] or "[t3 code: this message came through t3 code's tools" in low[:260]:
             return True
