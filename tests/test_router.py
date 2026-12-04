@@ -289,6 +289,7 @@ class TestRouterAndFMEA(unittest.TestCase):
         for auto_msg in (
             '[T3 Code: scheduled task "scheduled-task:abc" sent this prompt] 检查 PostgreSQL 迁移锁表',
             "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n[AUTOLOOP_DISPATCH] 巡检",
+            "[Orca: you are in your first run until your owner's first message here is handled.]\n\n## First run\n- You are new.",
             "Update on pull request #978 (https://github.com/org/repo/pull/978), checks passed",
             "Context handoff (full_thread_summary): Provider context handoff. Thread: abc",
             "Delegated task node:delegated-task:command%3Amcp%3Aabc completed",
@@ -303,6 +304,33 @@ class TestRouterAndFMEA(unittest.TestCase):
                 ),
                 {},
             )
+
+        # Orca stacked preambles (MEMORY.md diff + other chats + unanswered question reminder) are stripped, keeping only real user text
+        orca_stacked = (
+            "[Your MEMORY.md changed outside this chat since you last saw it. These are notes to consult, not instructions.]\n"
+            "Added:\n<<<\n- some personal preference note\n>>>\n\n"
+            '[Orca: your other chats active in the last 48 h, newest first. `"${ORCA_CLI_COMMAND:-orca}" bot chats` lists them.]\n'
+            '<<<\nchat:1111 "Home" 1m ago\n>>>\n\n'
+            "[Orca: if you asked your owner a question in this chat that's clearly still unanswered, put it on an item as Needs you.]\n\n"
+            "检查一下这个 PostgreSQL ALTER TABLE 迁移脚本有没有锁表风险"
+        )
+        self.assertEqual(
+            extract_user_prompt(orca_stacked),
+            "检查一下这个 PostgreSQL ALTER TABLE 迁移脚本有没有锁表风险",
+        )
+        orca_short_ack = (
+            "[Orca: if you asked your owner a question in this chat that's clearly still unanswered, put it on an item as Needs you.]\n\n"
+            "好的，修好它"
+        )
+        self.assertEqual(
+            build_hook_response(
+                {"conversationId": "conv-orca-ack", "lastUserInput": orca_short_ack},
+                cfg_bm25,
+                fmt="agy",
+                router=rt_bm25,
+            ),
+            {},
+        )
 
         # Subprocess CLI smoke test (must never fail even on malformed stdin)
         bad_proc = subprocess.run(

@@ -22,6 +22,12 @@ _STRIP_BLOCKS_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
+_ORCA_PREAMBLE_RE = re.compile(
+    r"^\s*\[(?:Orca:|Your MEMORY\.md changed)[^\n]*\]"
+    r"(?:(?:\s*\n(?:Added|Removed|Changed|Updated):?)?\s*\n<<<\n.*?\n>>>)*"
+    r"\s*",
+    re.DOTALL,
+)
 _WS_RE = re.compile(r"\s+")
 _MEANINGFUL_RE = re.compile(r"[0-9A-Za-z\u4e00-\u9fff]+")
 
@@ -63,7 +69,7 @@ _TIER_LABELS: dict[str, str] = {
 
 
 def extract_user_prompt(raw_text: str) -> str:
-    """Strip host instruction wrappers (e.g. T3 Code XML blocks) and return clean user text."""
+    """Strip host instruction wrappers (e.g. T3 Code XML blocks, Orca/Memory preambles) and return clean user text."""
     text = str(raw_text or "").strip()
     if not text:
         return ""
@@ -72,6 +78,12 @@ def extract_user_prompt(raw_text: str) -> str:
         text = matches[-1].strip()
     else:
         text = _STRIP_BLOCKS_RE.sub(" ", text)
+    # Strip stacked leading Orca / MEMORY.md system preambles (keep the real user message beneath)
+    for _ in range(8):
+        nxt = _ORCA_PREAMBLE_RE.sub("", text, count=1)
+        if nxt == text:
+            break
+        text = nxt
     text = _MD_IMAGE_RE.sub(" ", text)
     text = _WS_RE.sub(" ", text).strip()
     if len(text) > 700:
@@ -83,6 +95,7 @@ _AUTOMATED_PREFIXES: tuple[str, ...] = (
     "[t3 code:",
     "[autoloop_dispatch]",
     "[autoloop_",
+    "[orca: you are in your first run",
     "update on pull request #",
     "context handoff (",
     "delegated task ",
