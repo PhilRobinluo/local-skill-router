@@ -118,6 +118,8 @@ def is_automated_dispatch(raw_text: str, clean_prompt: str) -> bool:
             return True
         if "[t3 code: the agent in t3 thread" in low[:260]:
             return True
+        if "[orca: you are in your first run" in low[:300]:
+            return True
     return False
 
 
