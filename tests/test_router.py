@@ -291,6 +291,8 @@ class TestRouterAndFMEA(unittest.TestCase):
             "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n[AUTOLOOP_DISPATCH] 巡检",
             "[Orca: you are in your first run until your owner's first message here is handled.]\n\n## First run\n- You are new.",
             "<USER_REQUEST>\n[Orca: you are in your first run until your owner's first message here is handled.]\n\n## First run\n- You are new.\n</USER_REQUEST>",
+            "Tidy-up: tidy your memory using your chats since your last tidy-up. You have no new items.",
+            "Your owner gave no goal for it yet. Run no commands and don't contact its agents.",
             "Update on pull request #978 (https://github.com/org/repo/pull/978), checks passed",
             "Context handoff (full_thread_summary): Provider context handoff. Thread: abc",
             "Delegated task node:delegated-task:command%3Amcp%3Aabc completed",

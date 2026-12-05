@@ -96,6 +96,8 @@ _AUTOMATED_PREFIXES: tuple[str, ...] = (
     "[autoloop_dispatch]",
     "[autoloop_",
     "[orca: you are in your first run",
+    "tidy-up: tidy your memory using your chats",
+    "your owner gave no goal for it yet.",
     "update on pull request #",
     "context handoff (",
     "delegated task ",
