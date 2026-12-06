@@ -293,6 +293,8 @@ class TestRouterAndFMEA(unittest.TestCase):
             "<USER_REQUEST>\n[Orca: you are in your first run until your owner's first message here is handled.]\n\n## First run\n- You are new.\n</USER_REQUEST>",
             "Tidy-up: tidy your memory using your chats since your last tidy-up. You have no new items.",
             "Your owner gave no goal for it yet. Run no commands and don't contact its agents.",
+            "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\nYour task ID is: task_123",
+            "Orca restarted. Resume the original unfinished user task with existing commitments and authorization.",
             "Update on pull request #978 (https://github.com/org/repo/pull/978), checks passed",
             "Context handoff (full_thread_summary): Provider context handoff. Thread: abc",
             "Delegated task node:delegated-task:command%3Amcp%3Aabc completed",

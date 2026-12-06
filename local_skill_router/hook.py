@@ -23,9 +23,13 @@ _STRIP_BLOCKS_RE = re.compile(
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 _ORCA_PREAMBLE_RE = re.compile(
-    r"^\s*\[(?:Orca:|Your MEMORY\.md changed)[^\n]*\]"
+    r"^\s*\[(?:Orca:|Orca rules update:|Your MEMORY\.md changed|Your SOUL\.md was updated)[^\]]*\]"
     r"(?:(?:\s*\n(?:Added|Removed|Changed|Updated):?)?\s*\n<<<\n.*?\n>>>)*"
     r"\s*",
+    re.DOTALL,
+)
+_ORCA_SECTION_BEFORE_NEXT_RE = re.compile(
+    r"^\s*\[(?:Orca rules update:|Your SOUL\.md was updated)[^\n]*\].*?(?=\n\s*\[(?:Orca:|Orca rules update:|Your MEMORY\.md|Your SOUL\.md))",
     re.DOTALL,
 )
 _WS_RE = re.compile(r"\s+")
@@ -78,8 +82,12 @@ def extract_user_prompt(raw_text: str) -> str:
         text = matches[-1].strip()
     else:
         text = _STRIP_BLOCKS_RE.sub(" ", text)
-    # Strip stacked leading Orca / MEMORY.md system preambles (keep the real user message beneath)
-    for _ in range(8):
+    # Strip stacked leading Orca / SOUL.md / MEMORY.md system preambles (keep the real user message beneath)
+    for _ in range(12):
+        nxt = _ORCA_SECTION_BEFORE_NEXT_RE.sub("", text, count=1)
+        if nxt != text:
+            text = nxt.lstrip()
+            continue
         nxt = _ORCA_PREAMBLE_RE.sub("", text, count=1)
         if nxt == text:
             break
@@ -96,12 +104,15 @@ _AUTOMATED_PREFIXES: tuple[str, ...] = (
     "[autoloop_dispatch]",
     "[autoloop_",
     "[orca: you are in your first run",
+    "you are working inside orca, a multi-agent ide. you are a dispatched worker.",
+    "orca restarted. resume the original unfinished user task",
     "tidy-up: tidy your memory using your chats",
     "your owner gave no goal for it yet.",
     "update on pull request #",
     "context handoff (",
     "delegated task ",
     "──── from: autoloop-bridge",
+    "────",
     "[message] timestamp=",
     "[notice]",
     "[system]",
