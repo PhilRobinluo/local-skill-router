@@ -206,6 +206,11 @@ class SkillRouter:
                 sig.append(self.config.synth_path.stat().st_mtime)
             except OSError:
                 sig.append(0.0)
+        if self.config.blocklist_path.exists():
+            try:
+                sig.append(self.config.blocklist_path.stat().st_mtime)
+            except OSError:
+                sig.append(0.0)
         return tuple(sig)
 
     def _embed_batch_ollama(self, texts: list[str], timeout: float = 20.0) -> list[list[float]]:
@@ -247,9 +252,12 @@ class SkillRouter:
         )
         self.active_vendor_prefixes = vendor_prefixes
 
-        disk_entries: dict[str, tuple[str, Path]] = {slug: ("skill", p) for slug, p in skill_files.items()}
+        blocked_slugs = self.config.effective_blocked_slugs()
+        disk_entries: dict[str, tuple[str, Path]] = {
+            slug: ("skill", p) for slug, p in skill_files.items() if slug not in blocked_slugs
+        }
         for slug, p in workflow_files.items():
-            if slug not in disk_entries:
+            if slug not in disk_entries and slug not in blocked_slugs:
                 disk_entries[slug] = ("workflow", p)
 
         parsed_count = 0

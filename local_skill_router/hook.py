@@ -136,11 +136,25 @@ def is_automated_dispatch(raw_text: str, clean_prompt: str) -> bool:
     return False
 
 
+def is_raw_console_paste(clean_prompt: str) -> bool:
+    """Detect raw pasted backend/console form dumps (no question asked) to prevent false radar hits."""
+    if not clean_prompt or "?" in clean_prompt or "？" in clean_prompt:
+        return False
+    ui_markers = (
+        "付款资料 id", "付款账号 id", "正在加载 google play 管理中心",
+        "选择要与此账号或交易相关联的支付资料", "添加新的电汇详细信息",
+        "声明您的交易者身份", "chevron_right",
+    )
+    low = clean_prompt.lower()
+    hits = sum(1 for m in ui_markers if m in low)
+    return hits >= 2 or (hits >= 1 and len(clean_prompt) >= 60 and not any(q in clean_prompt for q in ("怎么", "如何", "为啥", "为什么", "建议", "帮我", "应该", "有没有")))
+
+
 def is_hook_skippable(clean_prompt: str, raw_text: str = "") -> bool:
     """Fast <1ms pre-filter before touching SQLite/embeddings."""
     if is_automated_dispatch(raw_text, clean_prompt):
         return True
-    if not clean_prompt or is_trivial_ack(clean_prompt):
+    if not clean_prompt or is_trivial_ack(clean_prompt) or is_raw_console_paste(clean_prompt):
         return True
     meaningful = "".join(_MEANINGFUL_RE.findall(clean_prompt))
     if len(meaningful) < 8:

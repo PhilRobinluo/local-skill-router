@@ -81,6 +81,7 @@ class RouterConfig:
 
     # Diversity & tiering
     vendor_prefixes: tuple[str, ...] = ()
+    blocked_slugs: tuple[str, ...] = ()
     auto_vendor_min_count: int = 5
     max_per_vendor: int = 2
 
@@ -102,6 +103,19 @@ class RouterConfig:
     @property
     def trace_path(self) -> Path:
         return self.data_dir / "router_trace.jsonl"
+
+    @property
+    def blocklist_path(self) -> Path:
+        return self.data_dir / "blocked_slugs.txt"
+
+    def effective_blocked_slugs(self) -> set[str]:
+        blocked = {s.strip() for s in self.blocked_slugs if s.strip()}
+        if self.blocklist_path.is_file():
+            for line in self.blocklist_path.read_text("utf-8", errors="ignore").splitlines():
+                item = line.split("#", 1)[0].strip()
+                if item:
+                    blocked.add(item)
+        return blocked
 
     @classmethod
     def from_env(cls) -> "RouterConfig":
@@ -139,6 +153,7 @@ class RouterConfig:
             use_ollama=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_OLLAMA"), default=False),
             use_llm=not _parse_bool(os.environ.get("SKILL_ROUTER_NO_LLM"), default=False),
             vendor_prefixes=_parse_csv(os.environ.get("SKILL_ROUTER_VENDOR_PREFIXES")),
+            blocked_slugs=_parse_csv(os.environ.get("SKILL_ROUTER_BLOCKED_SLUGS")),
             auto_vendor_min_count=int(os.environ.get("SKILL_ROUTER_AUTO_VENDOR_MIN", "5")),
             max_per_vendor=int(os.environ.get("SKILL_ROUTER_MAX_PER_VENDOR", "2")),
             prompt_lang=os.environ.get("SKILL_ROUTER_PROMPT_LANG", "zh").strip().lower() or "zh",
