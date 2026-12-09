@@ -9,6 +9,8 @@ import re
 import sqlite3
 import struct
 import time
+import urllib.parse
+import urllib.request
 from array import array
 from pathlib import Path
 from typing import Any
@@ -583,7 +585,54 @@ class SkillRouter:
             "unanimous_restricted": self.records[bm1_idx].restricted if (bm1_idx >= 0 and bm1_idx == dn1_idx) else True,
         }
 
+    def _fetch_lmstudio_loaded_chat_models(self, timeout: float = 0.8) -> list[str] | None:
+        """Query LM Studio /api/v0/models to list ONLY already-loaded chat models (prevents JIT RAM spikes)."""
+        parsed = urllib.parse.urlsplit(str(self.config.llm_url or ""))
+        if not parsed.netloc:
+            return None
+        origin = f"{parsed.scheme or 'http'}://{parsed.netloc}"
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            req = urllib.request.Request(f"{origin}/api/v0/models", method="GET")
+            with opener.open(req, timeout=timeout) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                payload = json.loads(resp.read().decode("utf-8", "ignore"))
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                return None
+            loaded: list[str] = []
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("state") != "loaded":
+                    continue
+                if str(item.get("type") or "").lower() == "embeddings":
+                    continue
+                mid = str(item.get("id") or "").strip()
+                if mid and "embed" not in mid.lower():
+                    loaded.append(mid)
+            return loaded
+        except Exception:
+            return None
+
     def _resolve_llm_model(self) -> str:
+        # Guard against LM Studio JIT cold-loading giant unloaded models into RAM.
+        loaded = self._fetch_lmstudio_loaded_chat_models(timeout=0.8)
+        if loaded is not None:
+            pinned = (self.config.llm_model or "").strip()
+            if pinned:
+                if pinned in loaded:
+                    self._resolved_llm = pinned
+                    return pinned
+                raise RuntimeError(
+                    f"Pinned model {pinned!r} is not loaded in LM Studio (loaded={loaded}); refusing JIT cold-load"
+                )
+            if loaded:
+                self._resolved_llm = loaded[0]
+                return loaded[0]
+            raise RuntimeError("No chat model loaded in LM Studio; refusing JIT cold-load")
+
         if self._resolved_llm:
             return self._resolved_llm
         data = self.llm_http.get("/models", timeout=3.0)
