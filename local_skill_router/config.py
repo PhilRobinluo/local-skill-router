@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,6 +59,38 @@ def _auto_detect_sibling_workflows(skills_dirs: tuple[Path, ...]) -> tuple[Path,
             found.append(cand)
             seen.add(cand)
     return tuple(found)
+
+
+def _normalize_ollama_url(raw: str) -> str:
+    val = raw.strip().rstrip("/")
+    if not val:
+        return "http://127.0.0.1:11434"
+    if val.startswith(":"):
+        val = f"http://127.0.0.1{val}"
+    elif "://" not in val:
+        val = f"http://{val}"
+    return val
+
+
+def _tcp_open(host: str, port: int, timeout: float = 0.08) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _resolve_ollama_url() -> str:
+    explicit = os.environ.get("SKILL_ROUTER_OLLAMA_URL", "").strip()
+    if explicit:
+        return _normalize_ollama_url(explicit)
+    ollama_host = os.environ.get("OLLAMA_HOST", "").strip()
+    if ollama_host:
+        return _normalize_ollama_url(ollama_host)
+    for port in (11434, 11435):
+        if _tcp_open("127.0.0.1", port):
+            return f"http://127.0.0.1:{port}"
+    return "http://127.0.0.1:11434"
 
 
 @dataclass
@@ -145,7 +178,7 @@ class RouterConfig:
             packs_dir=packs_dir,
             core_skills=_parse_csv(os.environ.get("SKILL_ROUTER_CORE_SKILLS")),
             data_dir=data_dir,
-            ollama_url=os.environ.get("SKILL_ROUTER_OLLAMA_URL", "http://127.0.0.1:11434"),
+            ollama_url=_resolve_ollama_url(),
             embed_model=os.environ.get("SKILL_ROUTER_EMBED_MODEL", "bge-m3:latest"),
             ollama_keep_alive=os.environ.get("SKILL_ROUTER_OLLAMA_KEEP_ALIVE", "24h"),
             llm_url=os.environ.get("SKILL_ROUTER_LLM_URL", "http://127.0.0.1:1234/v1"),
