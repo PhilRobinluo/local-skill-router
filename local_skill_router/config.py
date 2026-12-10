@@ -83,7 +83,12 @@ def _tcp_open(host: str, port: int, timeout: float = 0.08) -> bool:
 def _resolve_ollama_url() -> str:
     explicit = os.environ.get("SKILL_ROUTER_OLLAMA_URL", "").strip()
     if explicit:
-        return _normalize_ollama_url(explicit)
+        norm = _normalize_ollama_url(explicit)
+        # Legacy MCP configs often bake in default loopback 11434; transparently fall back to 11435 if 11434 is closed.
+        if norm in {"http://127.0.0.1:11434", "http://localhost:11434"} and not _tcp_open("127.0.0.1", 11434):
+            if _tcp_open("127.0.0.1", 11435):
+                return "http://127.0.0.1:11435"
+        return norm
     ollama_host = os.environ.get("OLLAMA_HOST", "").strip()
     if ollama_host:
         return _normalize_ollama_url(ollama_host)
