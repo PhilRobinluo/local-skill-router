@@ -625,6 +625,10 @@ class SkillRouter:
                 if pinned in loaded:
                     self._resolved_llm = pinned
                     return pinned
+                if loaded:
+                    # Never JIT cold-load an unloaded pinned model; safely reuse an already-loaded hot chat model.
+                    self._resolved_llm = loaded[0]
+                    return loaded[0]
                 raise RuntimeError(
                     f"Pinned model {pinned!r} is not loaded in LM Studio (loaded={loaded}); refusing JIT cold-load"
                 )

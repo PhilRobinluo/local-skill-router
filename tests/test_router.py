@@ -504,6 +504,18 @@ class TestRouterAndFMEA(unittest.TestCase):
         status_payload = json.loads(lines[3]["result"]["content"][0]["text"])
         self.assertEqual(status_payload["total_skills"], 5)
 
+    def test_resolve_llm_reuses_already_loaded_hot_model_without_jit(self) -> None:
+        self.router.config.llm_model = "legacy/old-model"
+        orig = self.router._fetch_lmstudio_loaded_chat_models
+        try:
+            self.router._fetch_lmstudio_loaded_chat_models = lambda timeout=0.8: ["supergemma4-26b-uncensored-mlx-v2"]
+            self.assertEqual(self.router._resolve_llm_model(), "supergemma4-26b-uncensored-mlx-v2")
+            self.router._fetch_lmstudio_loaded_chat_models = lambda timeout=0.8: []
+            with self.assertRaises(RuntimeError):
+                self.router._resolve_llm_model()
+        finally:
+            self.router._fetch_lmstudio_loaded_chat_models = orig
+
 
 if __name__ == "__main__":
     unittest.main()
