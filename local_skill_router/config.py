@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import socket
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+_GLOB_CHARS = frozenset("*?[")
+
+
+def is_slug_blocked(slug: str, patterns: Iterable[str]) -> bool:
+    """Return True if slug matches any exact entry or fnmatchcase glob pattern."""
+    if not patterns:
+        return False
+    if isinstance(patterns, (set, frozenset)) and slug in patterns:
+        return True
+    for pat in patterns:
+        if any(ch in pat for ch in _GLOB_CHARS):
+            if fnmatch.fnmatchcase(slug, pat):
+                return True
+        elif slug == pat:
+            return True
+    return False
 
 
 def _parse_bool(val: str | None, default: bool = False) -> bool:
@@ -154,6 +173,9 @@ class RouterConfig:
                 if item:
                     blocked.add(item)
         return blocked
+
+    def is_blocked(self, slug: str) -> bool:
+        return is_slug_blocked(slug, self.effective_blocked_slugs())
 
     @classmethod
     def from_env(cls) -> "RouterConfig":

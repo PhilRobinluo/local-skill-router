@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .bm25 import BM25Index
-from .config import RouterConfig
+from .config import RouterConfig, is_slug_blocked
 from .http_client import PersistentJsonClient
 from .parser import (
     SkillRecord,
@@ -256,10 +256,10 @@ class SkillRouter:
 
         blocked_slugs = self.config.effective_blocked_slugs()
         disk_entries: dict[str, tuple[str, Path]] = {
-            slug: ("skill", p) for slug, p in skill_files.items() if slug not in blocked_slugs
+            slug: ("skill", p) for slug, p in skill_files.items() if not is_slug_blocked(slug, blocked_slugs)
         }
         for slug, p in workflow_files.items():
-            if slug not in disk_entries and slug not in blocked_slugs:
+            if slug not in disk_entries and not is_slug_blocked(slug, blocked_slugs):
                 disk_entries[slug] = ("workflow", p)
 
         parsed_count = 0

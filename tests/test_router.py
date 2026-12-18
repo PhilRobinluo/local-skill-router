@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ BIN_SCRIPT = ROOT / "bin" / "local-skill-router"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from local_skill_router.config import RouterConfig
+from local_skill_router.config import RouterConfig, is_slug_blocked
 from local_skill_router.hook import build_hook_response, extract_user_prompt
 from local_skill_router.mcp_server import MCP_TOOLS, handle_rpc_request
 from local_skill_router.parser import detect_vendor_prefixes, should_skip_dir
@@ -515,6 +516,55 @@ class TestRouterAndFMEA(unittest.TestCase):
                 self.router._resolve_llm_model()
         finally:
             self.router._fetch_lmstudio_loaded_chat_models = orig
+
+
+    def test_blocklist_exact_and_wildcard_and_sqlite_purge(self) -> None:
+        patterns = {"exact-ban", "lls-*", "temp-?"}
+        self.assertTrue(is_slug_blocked("exact-ban", patterns))
+        self.assertTrue(is_slug_blocked("lls-demo", patterns))
+        self.assertTrue(is_slug_blocked("lls-bid-quote-package", patterns))
+        self.assertTrue(is_slug_blocked("temp-1", patterns))
+        # Boundary: substring or non-matching prefix must NOT be blocked
+        self.assertFalse(is_slug_blocked("skills-table", patterns))
+        self.assertFalse(is_slug_blocked("my-lls-tool", patterns))
+        self.assertFalse(is_slug_blocked("bid-quote-package", patterns))
+        self.assertFalse(is_slug_blocked("temp-12", patterns))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sdir = root / "skills"
+            wdir = root / "workflows"
+            ddir = root / "data"
+            for slug in ("lls-old-public", "lls-new-leak", "skills-table", "exact-ban", "keep-me"):
+                d = sdir / slug
+                d.mkdir(parents=True)
+                (d / "SKILL.md").write_text(f"---\nname: {slug}\ndescription: test {slug}\n---\n# {slug}\n", encoding="utf-8")
+            wf = wdir / "lls-wf"
+            wf.mkdir(parents=True)
+            (wf / "workflow.json").write_text(json.dumps({"name": "lls-wf", "entry": "workflow.py"}), encoding="utf-8")
+            (wf / "workflow.py").write_text('"""blocked workflow"""\n', encoding="utf-8")
+
+            cfg = RouterConfig(
+                skills_dirs=(sdir,),
+                workflows_dirs=(wdir,),
+                data_dir=ddir,
+                use_ollama=False,
+                use_llm=False,
+                enable_trace=False,
+            )
+            rt = SkillRouter(cfg)
+            rt.sync_index(with_embeddings=False)
+            self.assertIn("lls-old-public", rt.slug_to_idx)
+            self.assertIn("lls-wf", rt.slug_to_idx)
+
+            # Now write exact + wildcard blocklist and re-sync; existing lls-* rows must be physically purged
+            (ddir / "blocked_slugs.txt").write_text("# comment\nexact-ban # inline\nlls-*  # public prefix\n", encoding="utf-8")
+            rt.sync_index(with_embeddings=False)
+            self.assertEqual(cfg.effective_blocked_slugs(), {"exact-ban", "lls-*"})
+            self.assertEqual(set(rt.slug_to_idx.keys()), {"skills-table", "keep-me"})
+            with sqlite3.connect(cfg.db_path) as conn:
+                rows = {r[0] for r in conn.execute("SELECT slug FROM skills").fetchall()}
+            self.assertEqual(rows, {"skills-table", "keep-me"})
 
 
 if __name__ == "__main__":
