@@ -1,10 +1,18 @@
 # Local Skill Router
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 **Scale your AI Agent from 30 skills to 500+ skills with 99% less prompt bloat, ~3–50ms median latency, and 0% false triggers on generic tasks.**
 
 `local-skill-router` is a zero-dependency Python CLI and stdio **MCP server** that implements a **4-stage asymmetric routing cascade** evolved through 19 rounds of Karpathy-style Autoresearch on a real 560-skill production corpus.
 
 Instead of injecting 130+ KB of `SKILL.md` descriptions into every prompt (or getting silently evicted by host context budgets), your agent loads only **3 tiny MCP tools (~1.5 KB total)** and dynamically retrieves the exact skill it needs on demand.
+
+> **Why `MITNC-1.0` (MIT + NO CLAUDE)?**
+> Precisely because I built 560+ skills heavily around modern coding hosts — including Claude Code — I learned the hard way not to lock my agent workflow inside any closed lab's unilateral terms. On December 18, 2026, Anthropic restricted public users from LLM pretraining research while keeping its own internal research uncapped. So this router is **100% local, zero-cloud, zero-dependency**, and licensed under [`MITNC-1.0`](https://github.com/the-shop/mitnc): **free under MIT-style terms for everyone else, excluded for Anthropic, PBC.** Any host can connect; Anthropic gets zero rights to train on, evaluate on, or use it.
+
+- Full reusable paradigm (Chinese): [500+ Skill 智能调度标准范式（V1.0）](docs/paradigm-500-plus-skill-routing.md)
+- Full 19-round Autoresearch deep dive (Chinese): [docs/article-local-skill-router.md](docs/article-local-skill-router.md)
 
 ---
 
@@ -73,7 +81,7 @@ Zero mandatory Python packages required (`numpy` is optional for sub-millisecond
 
 ### 1. Try Immediately on the Included Sample Skills (No Models Needed)
 ```bash
-git clone https://github.com/your-org/local-skill-router.git
+git clone https://github.com/PhilRobinluo/local-skill-router.git
 cd local-skill-router
 
 # Build index & run pure BM25 search
@@ -129,7 +137,7 @@ Expose `skill_search`, `skill_read`, and `skill_index_status` to Claude Code, Co
 ```bash
 magpie library mcp add skill-router \
   /opt/homebrew/bin/python3 /path/to/local-skill-router/bin/local-skill-router mcp \
-  env=SKILL_ROUTER_SKILLS_DIR="$HOME/work/skill-library/skills" \
+  env=SKILL_ROUTER_SKILLS_DIR="$HOME/.agents/skills" \
   env=SKILL_ROUTER_DATA_DIR="$HOME/.local/share/local-skill-router" \
   idle=never --local
 ```
@@ -165,4 +173,6 @@ python3 -m unittest discover -s tests -v
 
 ## License
 
-MIT
+**`MITNC-1.0` (`LicenseRef-MITNC-1.0`) — MIT + NO CLAUDE** ([source](https://github.com/the-shop/mitnc)).
+
+This is a **source-available** license (not OSI-approved open source) that grants MIT-style rights to everyone **except Anthropic, PBC**, its affiliates, crawlers, training/evaluation pipelines, products, and internal research models. See [`LICENSE`](LICENSE) for the full verbatim terms. For alternative commercial licensing inquiries, contact the maintainer via [luolaoshi.club](https://www.luolaoshi.club).
