@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-skill-router"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zero-dependency 4-stage local Skill Router MCP server (Bilingual BM25 + Ollama bge-m3 + System-1 strict-enum arbiter) for scaling AI Agent skills to 500+ without context bloat."
 readme = "README.md"
 license = { text = "LicenseRef-MITNC-1.0" }

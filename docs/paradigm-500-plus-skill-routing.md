@@ -77,7 +77,14 @@ flowchart TD
     end
 ```
 
-### Layer 1：恒定契约层（跨宿主通用）
+### Layer 1：恒定契约层 + 冷热分仓（跨宿主通用）
+
+**前提铁律：先把 500+ 个 Skill 放进单独的冷仓库/独立目录（例如 `~/skill-vault/skills`）。**  
+如果 500 个 Skill 依然留在 `~/.agents/skills/` 或 `~/.claude/skills/` 这类宿主默认自动扫描的目录里，所有 Harness 照样会全量塞进提示词，装了路由器也白省 Token。正确拆法：
+
+- **热目录（`~/.agents/skills/` 等）**：只留 5–15 个天天必用的核心 Skill（甚至留空）；
+- **冷库（`~/skill-vault/skills` 独立仓库/目录）**：收纳 500+ 个全量/长尾 Skill，不被任何宿主自动扫描，单独用 Git 做版本管理，再把 `SKILL_ROUTER_SKILLS_DIR` 指向这里。
+
 不管宿主是 Claude Code、Codex、Cursor 还是其他支持 stdio MCP 的客户端，**永远只挂载 3 个工具**（总 Schema 约 1.5 KB）：
 1. `skill_search(query)`：只推荐 0–1 个最匹配技能（或返回 `NONE`），**绝不直接执行技能**；
 2. `skill_read(slug)`：命中后才按需读取对应 `SKILL.md` 正文；
@@ -149,10 +156,11 @@ python3 bin/local-skill-router sync --skills-dir ./examples/sample-skills --data
 python3 bin/local-skill-router search "检查 PostgreSQL ALTER TABLE 锁表风险" \
   --skills-dir ./examples/sample-skills --data-dir ./.cache/demo --mode bm25
 
-# Level 2 · 15 分钟轻量档（免向量，仅需任意本地 OpenAI 兼容小模型）
-export SKILL_ROUTER_SKILLS_DIR="$HOME/.agents/skills"
+# Level 2 · 15 分钟轻量档（免向量，仅需任意本地 OpenAI 兼容小模型；注意指向独立冷库，别指 ~/.agents/skills）
+export SKILL_ROUTER_SKILLS_DIR="$HOME/skill-vault/skills"
 export SKILL_ROUTER_NO_OLLAMA=1
 python3 bin/local-skill-router sync
+python3 bin/local-skill-router status
 python3 bin/local-skill-router mcp
 
 # Level 3 · 30 分钟满血档（本地 Ollama bge-m3 + 本地 LLM + 离线盲合成）
@@ -172,7 +180,7 @@ python3 bin/local-skill-router mcp
       "command": "python3",
       "args": ["/path/to/local-skill-router/bin/local-skill-router", "mcp"],
       "env": {
-        "SKILL_ROUTER_SKILLS_DIR": "/path/to/your/skills",
+        "SKILL_ROUTER_SKILLS_DIR": "/path/to/your/skill-vault/skills",
         "SKILL_ROUTER_DATA_DIR": "/path/to/local-skill-router-data",
         "SKILL_ROUTER_LLM_URL": "http://127.0.0.1:1234/v1",
         "SKILL_ROUTER_OLLAMA_URL": "http://127.0.0.1:11434"

@@ -16,6 +16,34 @@ Instead of injecting 130+ KB of `SKILL.md` descriptions into every prompt (or ge
 
 ---
 
+## Important: Put 500+ Skills in a Standalone Cold Vault First
+
+**If you leave 500 skills inside `~/.agents/skills/` (or `~/.claude/skills/`), every agent harness will still auto-scan and inject all 500 descriptions into the prompt — saving you zero tokens.**
+
+This router only works when you separate **hot** vs. **cold** directories:
+
+```text
+~/.agents/skills/          # HOT  — keep only 5–15 daily-core skills (auto-loaded by harnesses)
+~/skill-vault/skills/      # COLD — move your 500+ overflow skills into a standalone repo/folder
+                           #        (NO harness auto-scans this folder; point SKILL_ROUTER_SKILLS_DIR here)
+```
+
+- You can put that cold vault in its own standalone Git repository (e.g. `~/skill-vault/`), making it easy to version, back up, and share across machines without bloating any agent host.
+- Want the router to search both your cold vault and a few hot skills? Pass multiple roots via `SKILL_ROUTER_SKILLS_DIRS` (path-separator-delimited, e.g. `$HOME/skill-vault/skills:$HOME/.agents/skills`).
+- Note: the code falls back to `~/.agents/skills` only when `SKILL_ROUTER_SKILLS_DIR` is unset — always set it explicitly to your cold vault.
+
+### One-Prompt Setup (Copy & Paste to Your AI)
+
+```text
+Clone https://github.com/PhilRobinluo/local-skill-router, help me plan a hot-vs-cold split
+(keep only my core daily skills in ~/.agents/skills and put overflow skills in a standalone
+folder/repo ~/skill-vault/skills — ask before moving any files), point SKILL_ROUTER_SKILLS_DIR
+at ~/skill-vault/skills, start in --no-ollama mode, run `status` + a sample `search`, and wire
+the stdio MCP server into my client config.
+```
+
+---
+
 ## Architecture (4-Stage Asymmetric Cascade)
 
 ```mermaid
@@ -96,7 +124,7 @@ python3 bin/local-skill-router search "检查 PostgreSQL ALTER TABLE 迁移脚�
 3. Sync your real skills directory and optionally generate blind offline synthetic queries:
 
 ```bash
-export SKILL_ROUTER_SKILLS_DIR="$HOME/.agents/skills"
+export SKILL_ROUTER_SKILLS_DIR="$HOME/skill-vault/skills"
 export SKILL_ROUTER_DATA_DIR="$HOME/.local/share/local-skill-router"
 
 # Incremental metadata + bge-m3 vector sync (~15s for 500 skills, ~50ms thereafter)
@@ -105,8 +133,17 @@ python3 bin/local-skill-router sync
 # Optional (recommended for bilingual/colloquial recall): one-time blind synthetic query enrichment
 python3 bin/local-skill-router synth --workers 4
 
-# Test routing
+# Check index health, active backends, and fallback state
+python3 bin/local-skill-router status
+
+# Test single-query routing
 python3 bin/local-skill-router search "your natural language task"
+
+# Optional: multi-step Plan-then-Route decomposition (1–5 steps)
+python3 bin/local-skill-router search --step "audit SQL migration locks" --step "draft release notes"
+
+# Optional: pre-prompt automatic radar hook (avoids waiting for the host to remember skill_search)
+python3 bin/local-skill-router hook --format agy      # or --format claude
 ```
 
 ---
@@ -123,7 +160,7 @@ Expose `skill_search`, `skill_read`, and `skill_index_status` to Claude Code, Co
       "command": "python3",
       "args": ["/path/to/local-skill-router/bin/local-skill-router", "mcp"],
       "env": {
-        "SKILL_ROUTER_SKILLS_DIR": "/path/to/your/skills",
+        "SKILL_ROUTER_SKILLS_DIR": "/path/to/your/skill-vault/skills",
         "SKILL_ROUTER_DATA_DIR": "/Users/you/.local/share/local-skill-router",
         "SKILL_ROUTER_LLM_URL": "http://127.0.0.1:1234/v1",
         "SKILL_ROUTER_OLLAMA_URL": "http://127.0.0.1:11434"
@@ -137,7 +174,7 @@ Expose `skill_search`, `skill_read`, and `skill_index_status` to Claude Code, Co
 ```bash
 magpie library mcp add skill-router \
   /opt/homebrew/bin/python3 /path/to/local-skill-router/bin/local-skill-router mcp \
-  env=SKILL_ROUTER_SKILLS_DIR="$HOME/.agents/skills" \
+  env=SKILL_ROUTER_SKILLS_DIR="$HOME/skill-vault/skills" \
   env=SKILL_ROUTER_DATA_DIR="$HOME/.local/share/local-skill-router" \
   idle=never --local
 ```
@@ -150,7 +187,7 @@ Add `--no-ollama` (or `SKILL_ROUTER_NO_OLLAMA=1`) if you prefer the lightweight 
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SKILL_ROUTER_SKILLS_DIR` | `~/.agents/skills` | Primary directory containing `<slug>/SKILL.md` folders |
+| `SKILL_ROUTER_SKILLS_DIR` | `~/.agents/skills` (fallback) | **Set explicitly to your standalone cold vault** (e.g. `~/skill-vault/skills`) containing `<slug>/SKILL.md` folders |
 | `SKILL_ROUTER_SKILLS_DIRS` | *(unset)* | Path-separator-delimited list of multiple skill directories |
 | `SKILL_ROUTER_PACKS_DIR` | *(unset)* | Optional directory of `*.json` pack manifests (`{"skills": [...]}`) for gentle core tiering (`x1.06`) |
 | `SKILL_ROUTER_CORE_SKILLS` | *(unset)* | Comma-separated core skill slugs |
